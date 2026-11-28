@@ -344,10 +344,7 @@ impl Store {
             return Err(Error::TargetHasData);
         }
         fs::create_dir_all(target)?;
-        let copied = DATA_ENTRIES
-            .iter()
-            .try_for_each(|name| copy_tree(&self.dir.join(name), &target.join(name)))
-            .and_then(|()| commit());
+        let copied = DATA_ENTRIES.iter().try_for_each(|name| copy_tree(&self.dir.join(name), &target.join(name))).and_then(|()| commit());
         if let Err(err) = copied {
             for name in DATA_ENTRIES {
                 let _ = remove_entry(&target.join(name));
@@ -376,9 +373,7 @@ impl Store {
             return Err(Error::TargetHasData);
         }
         fs::create_dir_all(target)?;
-        let copied = DATA_ENTRIES
-            .iter()
-            .try_for_each(|name| copy_tree(&self.dir.join(name), &target.join(name)));
+        let copied = DATA_ENTRIES.iter().try_for_each(|name| copy_tree(&self.dir.join(name), &target.join(name)));
         if let Err(err) = copied {
             let _ = fs::remove_dir_all(target);
             return Err(err.into());
@@ -425,10 +420,7 @@ impl Store {
             Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
             _ => {}
         }
-        let written = fs::metadata(backup.join("vault.json"))
-            .and_then(|m| m.modified())
-            .ok()
-            .map(unix_secs);
+        let written = fs::metadata(backup.join("vault.json")).and_then(|m| m.modified()).ok().map(unix_secs);
         let docs = fs::read_dir(backup.join("docs"))
             .map(|entries| entries.flatten().filter(|e| e.file_name().to_string_lossy().ends_with(".enc")).count())
             .unwrap_or(0);
@@ -657,8 +649,7 @@ impl Store {
     fn check_current(&self, current: &str) -> Result<()> {
         let key = self.key.as_ref().ok_or(Error::Locked)?;
         let file = self.load_vault_file()?;
-        let by_password =
-            || self.unwrap_slot(&file.slots.password, current.as_bytes(), file.kdf).is_ok_and(|k| same_key(&k, key));
+        let by_password = || self.unwrap_slot(&file.slots.password, current.as_bytes(), file.kdf).is_ok_and(|k| same_key(&k, key));
         let code = normalize_code(current);
         let by_code = || self.key_from_code(&file, &code).is_ok_and(|k| same_key(&k, key));
         // Only what looks like a code is tried as one: each try is a slow derivation.
@@ -915,9 +906,7 @@ impl Store {
     }
 
     fn doc_path(&self, id: &str) -> Result<PathBuf> {
-        let ok = !id.is_empty()
-            && id.len() <= 64
-            && id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit());
+        let ok = !id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_lowercase() || b.is_ascii_digit());
         if !ok {
             return Err(Error::InvalidId);
         }
@@ -980,10 +969,7 @@ impl Store {
         };
         for entry in entries {
             let path = entry?.path();
-            let is_vault = path
-                .file_name()
-                .and_then(|n| n.to_str())
-                .is_some_and(|n| n.starts_with("vault-") && n.ends_with(".json"));
+            let is_vault = path.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with("vault-") && n.ends_with(".json"));
             if is_vault {
                 reseal_backup(&path, old, key, current)?;
             }
@@ -1015,20 +1001,95 @@ impl Store {
 /// removing everything but letters (so "Passwort123!" counts as "passwort").
 /// The last entries are the examples the app itself shows.
 const COMMON_WORDS: &[&str] = &[
-    "passwort", "password", "kennwort", "geheim", "geheimnis", "masterpasswort", "master", "hallo", "hallihallo",
-    "schatz", "schatzi", "liebe", "ichliebedich", "iloveyou", "willkommen", "welcome", "admin", "login", "test",
-    "qwertz", "qwertzu", "qwerty", "asdf", "asdfgh", "abc", "abcdef", "sommer", "winter", "herbst", "fruehling",
-    "frühling", "januar", "februar", "maerz", "märz", "april", "mai", "juni", "juli", "august", "september",
-    "oktober", "november", "dezember", "montag", "sonntag", "fussball", "fußball", "bayern", "schalke", "dortmund",
-    "borussia", "hamburg", "berlin", "muenchen", "münchen", "deutschland", "mama", "papa", "oma", "opa", "familie",
-    "computer", "internet", "letmein", "monkey", "dragon", "sunshine", "princess", "football", "orga", "organeo",
-    "gartenmondkiesel", "gartenmondkiesellaterne",
+    "passwort",
+    "password",
+    "kennwort",
+    "geheim",
+    "geheimnis",
+    "masterpasswort",
+    "master",
+    "hallo",
+    "hallihallo",
+    "schatz",
+    "schatzi",
+    "liebe",
+    "ichliebedich",
+    "iloveyou",
+    "willkommen",
+    "welcome",
+    "admin",
+    "login",
+    "test",
+    "qwertz",
+    "qwertzu",
+    "qwerty",
+    "asdf",
+    "asdfgh",
+    "abc",
+    "abcdef",
+    "sommer",
+    "winter",
+    "herbst",
+    "fruehling",
+    "frühling",
+    "januar",
+    "februar",
+    "maerz",
+    "märz",
+    "april",
+    "mai",
+    "juni",
+    "juli",
+    "august",
+    "september",
+    "oktober",
+    "november",
+    "dezember",
+    "montag",
+    "sonntag",
+    "fussball",
+    "fußball",
+    "bayern",
+    "schalke",
+    "dortmund",
+    "borussia",
+    "hamburg",
+    "berlin",
+    "muenchen",
+    "münchen",
+    "deutschland",
+    "mama",
+    "papa",
+    "oma",
+    "opa",
+    "familie",
+    "computer",
+    "internet",
+    "letmein",
+    "monkey",
+    "dragon",
+    "sunshine",
+    "princess",
+    "football",
+    "orga",
+    "organeo",
+    "gartenmondkiesel",
+    "gartenmondkiesellaterne",
 ];
 
 /// Keyboard and alphabet runs; a password inside one of them is refused.
 const RUNS: &[&str] = &[
-    "01234567890123456789", "98765432109876543210", "abcdefghijklmnopqrstuvwxyz", "zyxwvutsrqponmlkjihgfedcba",
-    "qwertzuiopü", "qwertyuiop", "asdfghjklöä", "yxcvbnm", "zxcvbnm", "1q2w3e4r5t6z7u8i9o0p", "1q2w3e4r5t6y7u8i9o0p",
+    "01234567890123456789",
+    "98765432109876543210",
+    "abcdefghijklmnopqrstuvwxyz",
+    "zyxwvutsrqponmlkjihgfedcba",
+    "qwertzuiopü",
+    "qwertyuiop",
+    "asdfghjklöä",
+    "yxcvbnm",
+    "zxcvbnm",
+    "1q2w3e4r5t6z7u8i9o0p",
+    "1q2w3e4r5t6y7u8i9o0p",
 ];
 
 /// A master password needs at least 10 characters and must not be one of the
@@ -1076,18 +1137,14 @@ fn hex(bytes: &[u8]) -> String {
 fn derive(secret: &[u8], salt: &[u8], kdf: Kdf) -> Result<Key> {
     let params = Params::new(kdf.m, kdf.t, kdf.p, Some(32)).map_err(|_| Error::Corrupt)?;
     let mut out: Key = Zeroizing::new([0u8; 32]);
-    Argon2::new(Algorithm::Argon2id, Version::V0x13, params)
-        .hash_password_into(secret, salt, &mut out[..])
-        .map_err(|_| Error::Corrupt)?;
+    Argon2::new(Algorithm::Argon2id, Version::V0x13, params).hash_password_into(secret, salt, &mut out[..]).map_err(|_| Error::Corrupt)?;
     Ok(out)
 }
 
 fn seal(key: &Key, plain: &[u8], aad: &[u8]) -> Result<Sealed> {
     let mut nonce = [0u8; 24];
     OsRng.fill_bytes(&mut nonce);
-    let ct = cipher(key)
-        .encrypt(XNonce::from_slice(&nonce), Payload { msg: plain, aad })
-        .map_err(|_| Error::Corrupt)?;
+    let ct = cipher(key).encrypt(XNonce::from_slice(&nonce), Payload { msg: plain, aad }).map_err(|_| Error::Corrupt)?;
     Ok(Sealed { nonce: B64.encode(nonce), ct: B64.encode(ct) })
 }
 
@@ -1097,9 +1154,7 @@ fn open(key: &Key, sealed: &Sealed, aad: &[u8]) -> Result<Vec<u8>> {
     if nonce.len() != 24 {
         return Err(Error::Corrupt);
     }
-    cipher(key)
-        .decrypt(XNonce::from_slice(&nonce), Payload { msg: &ct, aad })
-        .map_err(|_| Error::WrongSecret)
+    cipher(key).decrypt(XNonce::from_slice(&nonce), Payload { msg: &ct, aad }).map_err(|_| Error::WrongSecret)
 }
 
 /// Open a sealed 32-byte key.
@@ -1126,9 +1181,7 @@ fn lock_kek(shared: &[u8; 32], epk: &[u8; 32], pk: &[u8; 32]) -> Result<Key> {
     salt[..32].copy_from_slice(epk);
     salt[32..].copy_from_slice(pk);
     let mut out: Key = Zeroizing::new([0u8; 32]);
-    Hkdf::<Sha256>::new(Some(&salt), shared)
-        .expand(b"orga-neo code lock v1", &mut out[..])
-        .map_err(|_| Error::Corrupt)?;
+    Hkdf::<Sha256>::new(Some(&salt), shared).expand(b"orga-neo code lock v1", &mut out[..]).map_err(|_| Error::Corrupt)?;
     Ok(out)
 }
 
@@ -1233,9 +1286,7 @@ fn reseal_backup(path: &Path, old: &Key, key: &Key, current: &VaultFile) -> Resu
 fn encrypt_doc(key: &Key, id: &str, bytes: &[u8]) -> Result<Vec<u8>> {
     let mut nonce = [0u8; 24];
     OsRng.fill_bytes(&mut nonce);
-    let ct = cipher(key)
-        .encrypt(XNonce::from_slice(&nonce), Payload { msg: bytes, aad: id.as_bytes() })
-        .map_err(|_| Error::Corrupt)?;
+    let ct = cipher(key).encrypt(XNonce::from_slice(&nonce), Payload { msg: bytes, aad: id.as_bytes() }).map_err(|_| Error::Corrupt)?;
     let mut out = Vec::with_capacity(DOC_MAGIC.len() + 24 + ct.len());
     out.extend_from_slice(DOC_MAGIC);
     out.extend_from_slice(&nonce);
@@ -1248,9 +1299,7 @@ fn decrypt_doc(key: &Key, id: &str, raw: &[u8]) -> Result<Vec<u8>> {
         return Err(Error::Corrupt);
     }
     let (nonce, ct) = raw[DOC_MAGIC.len()..].split_at(24);
-    cipher(key)
-        .decrypt(XNonce::from_slice(nonce), Payload { msg: ct, aad: id.as_bytes() })
-        .map_err(|_| Error::Corrupt)
+    cipher(key).decrypt(XNonce::from_slice(nonce), Payload { msg: ct, aad: id.as_bytes() }).map_err(|_| Error::Corrupt)
 }
 
 /// 20 random characters in four groups, e.g. `K7QWM-2HXPA-9RTBE-VN4CD`.
@@ -1376,10 +1425,7 @@ fn resolve(path: &Path) -> PathBuf {
 }
 
 fn days_since_epoch() -> u64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_secs() / 86_400)
-        .unwrap_or(0)
+    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() / 86_400).unwrap_or(0)
 }
 
 /// `path` for the log, with the user's home folder shortened to `~`: the
@@ -1398,11 +1444,7 @@ pub fn path_for_log(path: &Path, home: Option<&Path>) -> String {
         let mut parts = path.components();
         if home.components().all(|h| parts.next().is_some_and(|p| same(h.as_os_str(), p.as_os_str()))) {
             let rest = parts.as_path();
-            return if rest.as_os_str().is_empty() {
-                "~".into()
-            } else {
-                format!("~{}{}", std::path::MAIN_SEPARATOR, rest.display())
-            };
+            return if rest.as_os_str().is_empty() { "~".into() } else { format!("~{}{}", std::path::MAIN_SEPARATOR, rest.display()) };
         }
     }
     path.display().to_string()
@@ -1474,18 +1516,14 @@ fn is_open_data(bytes: &[u8]) -> bool {
         Some(serde_json::Value::Object(s)) => list_or_missing(s.get("categories")) && list_or_missing(s.get("tiles")),
         Some(_) => false,
     };
-    settings_ok
-        && ["events", "contacts", "notes"].iter().all(|k| list_or_missing(root.get(*k)))
-        && root.get("done").is_none_or(|v| v.is_object())
+    settings_ok && ["events", "contacts", "notes"].iter().all(|k| list_or_missing(root.get(*k))) && root.get("done").is_none_or(|v| v.is_object())
 }
 
 fn prune_backups(dir: &Path, stem: &str, keep: usize) {
     let prefix = format!("{stem}-");
     let Ok(entries) = fs::read_dir(dir) else { return };
-    let mut names: Vec<PathBuf> = entries
-        .filter_map(|e| e.ok().map(|e| e.path()))
-        .filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with(&prefix)))
-        .collect();
+    let mut names: Vec<PathBuf> =
+        entries.filter_map(|e| e.ok().map(|e| e.path())).filter(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.starts_with(&prefix))).collect();
     names.sort();
     if names.len() > keep {
         for old in &names[..names.len() - keep] {
@@ -1642,10 +1680,7 @@ mod tests {
 
         let known: HashSet<String> = ["listed".to_string()].into();
         let found = s.unlisted_docs(&known, Duration::ZERO).unwrap();
-        assert_eq!(
-            found,
-            [FoundDoc { id: "lost1".into(), size: 17, ext: "pdf" }, FoundDoc { id: "lost2".into(), size: 13, ext: "txt" }]
-        );
+        assert_eq!(found, [FoundDoc { id: "lost1".into(), size: 17, ext: "pdf" }, FoundDoc { id: "lost2".into(), size: 13, ext: "txt" }]);
         // just written: maybe another PC's, whose list is still on its way
         assert!(s.unlisted_docs(&known, Duration::from_secs(3600)).unwrap().is_empty());
         // nothing was deleted or changed
@@ -1752,7 +1787,11 @@ mod tests {
         let mut tries = 0;
         let r = retry_io(&[1, 1, 1], busy, || {
             tries += 1;
-            if tries < 3 { Err(Error::from(ErrorKind::PermissionDenied)) } else { Ok(tries) }
+            if tries < 3 {
+                Err(Error::from(ErrorKind::PermissionDenied))
+            } else {
+                Ok(tries)
+            }
         });
         assert_eq!(r.unwrap(), 3);
         // held for good: all pauses used, then the error
@@ -2528,10 +2567,7 @@ mod tests {
         let (mut s, codes) = filled_store(tmp.path());
         assert!(matches!(s.change_password("geraten-geraten", "Fremdes-Passwort-1"), Err(Error::WrongSecret)));
         assert!(matches!(s.change_password_and_codes("geraten-geraten", "Fremdes-Passwort-1"), Err(Error::WrongSecret)));
-        assert!(matches!(
-            s.change_password_and_codes("AAAAA-AAAAA-AAAAA-AAAAA", "Fremdes-Passwort-1"),
-            Err(Error::WrongSecret)
-        ));
+        assert!(matches!(s.change_password_and_codes("AAAAA-AAAAA-AAAAA-AAAAA", "Fremdes-Passwort-1"), Err(Error::WrongSecret)));
         s.lock();
         s.unlock(PW).unwrap();
         s.lock();
@@ -2645,8 +2681,18 @@ mod tests {
     #[test]
     fn common_or_simple_passwords_are_refused() {
         for weak in [
-            "kurz", "1234567890", "aaaaaaaaaaaa", "abababababab", "qwertzuiop", "Passwort123!", "Sommer2024!!",
-            "12.05.1948", "0171 2345678", "Garten-Mond-Kiesel-71", "ICHLIEBEDICH", "Hallo123456",
+            "kurz",
+            "1234567890",
+            "aaaaaaaaaaaa",
+            "abababababab",
+            "qwertzuiop",
+            "Passwort123!",
+            "Sommer2024!!",
+            "12.05.1948",
+            "0171 2345678",
+            "Garten-Mond-Kiesel-71",
+            "ICHLIEBEDICH",
+            "Hallo123456",
         ] {
             assert!(matches!(check_password(weak), Err(Error::WeakPassword)), "{weak}");
         }

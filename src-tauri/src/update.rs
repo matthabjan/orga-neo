@@ -76,8 +76,12 @@ pub async fn check<R: Runtime>(app: &AppHandle<R>) -> Result<Option<String>, Str
 #[serde(tag = "event", rename_all = "camelCase")]
 pub enum InstallEvent {
     /// `total` is the download size in bytes, if known.
-    Started { total: Option<u64> },
-    Progress { chunk: usize },
+    Started {
+        total: Option<u64>,
+    },
+    Progress {
+        chunk: usize,
+    },
     Installing,
 }
 

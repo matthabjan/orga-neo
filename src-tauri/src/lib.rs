@@ -138,7 +138,11 @@ fn dialog(window: &Window, title: &str) -> FileDialogBuilder<tauri::Wry> {
 
 /// Fail before showing a dialog, rather than after the user picked something.
 fn need_unlocked(state: &State<AppState>) -> CmdResult<()> {
-    if state.0.lock().unwrap().is_unlocked() { Ok(()) } else { Err("locked".into()) }
+    if state.0.lock().unwrap().is_unlocked() {
+        Ok(())
+    } else {
+        Err("locked".into())
+    }
 }
 
 fn extension(name: &str) -> Option<&str> {
@@ -594,12 +598,13 @@ struct ExportItem {
 
 /// Make a name safe to use as one path component on Windows and Linux.
 fn safe_component(name: &str) -> String {
-    let cleaned: String = name
-        .chars()
-        .map(|c| if c.is_control() || "\\/:*?\"<>|".contains(c) { '_' } else { c })
-        .collect();
+    let cleaned: String = name.chars().map(|c| if c.is_control() || "\\/:*?\"<>|".contains(c) { '_' } else { c }).collect();
     let cleaned = cleaned.trim().trim_matches('.').trim().to_string();
-    if cleaned.is_empty() { "_".into() } else { cleaned }
+    if cleaned.is_empty() {
+        "_".into()
+    } else {
+        cleaned
+    }
 }
 
 /// Write readable copies of documents into a folder the user picks, in real
@@ -608,10 +613,7 @@ fn safe_component(name: &str) -> String {
 #[tauri::command(async)]
 fn doc_export_all(window: Window, state: State<AppState>, items: Vec<ExportItem>) -> CmdResult<Option<u32>> {
     need_unlocked(&state)?;
-    let Some(dir) = dialog(&window, "Ordner für die Kopien auswählen")
-        .blocking_pick_folder()
-        .and_then(|p| p.into_path().ok())
-    else {
+    let Some(dir) = dialog(&window, "Ordner für die Kopien auswählen").blocking_pick_folder().and_then(|p| p.into_path().ok()) else {
         return Ok(None);
     };
     let store = state.0.lock().unwrap();
@@ -681,10 +683,7 @@ fn backup_restore_apply(app: AppHandle, state: State<AppState>, dirs: State<Data
 /// folder the user picks. Resolves the new folder for display, or None on cancel.
 #[tauri::command(async)]
 fn backup_create(window: Window, state: State<AppState>, name: String) -> CmdResult<Option<String>> {
-    let Some(parent) = dialog(&window, "Wohin soll die Sicherung?")
-        .blocking_pick_folder()
-        .and_then(|p| p.into_path().ok())
-    else {
+    let Some(parent) = dialog(&window, "Wohin soll die Sicherung?").blocking_pick_folder().and_then(|p| p.into_path().ok()) else {
         return Ok(None);
     };
     let name = safe_component(&name);
@@ -726,17 +725,10 @@ fn data_dir_pick(window: Window, state: State<AppState>, dirs: State<DataDirs>) 
     if *dirs.source.lock().unwrap() == DirSource::Env {
         return Err("dir_fixed".into());
     }
-    let Some(picked) = dialog(&window, "Neuen Speicherort auswählen")
-        .blocking_pick_folder()
-        .and_then(|p| p.into_path().ok())
-    else {
+    let Some(picked) = dialog(&window, "Neuen Speicherort auswählen").blocking_pick_folder().and_then(|p| p.into_path().ok()) else {
         return Ok(None);
     };
-    let target = if Store::has_data(&picked) || picked.file_name().is_some_and(|n| n == "Orga-Neo") {
-        picked
-    } else {
-        picked.join("Orga-Neo")
-    };
+    let target = if Store::has_data(&picked) || picked.file_name().is_some_and(|n| n == "Orga-Neo") { picked } else { picked.join("Orga-Neo") };
     state.0.lock().unwrap().check_new_dir(&target).map_err(e)?;
     let has_data = Store::has_data(&target);
     let path = target.display().to_string();
@@ -812,11 +804,7 @@ fn new_id() -> String {
 /// The standard data folder: `Documents/Orga-Neo` (on many Windows PCs that
 /// folder is synced by OneDrive).
 fn default_data_dir(app: &AppHandle) -> PathBuf {
-    app.path()
-        .document_dir()
-        .or_else(|_| app.path().app_data_dir())
-        .unwrap_or_else(|_| PathBuf::from("."))
-        .join("Orga-Neo")
+    app.path().document_dir().or_else(|_| app.path().app_data_dir()).unwrap_or_else(|_| PathBuf::from(".")).join("Orga-Neo")
 }
 
 /// ORGA_NEO_DIR wins, then the folder chosen in the settings, then the standard folder.
@@ -837,10 +825,7 @@ fn log_plugin() -> tauri::plugin::TauriPlugin<tauri::Wry> {
     use tauri_plugin_log::{RotationStrategy, Target, TargetKind};
     tauri_plugin_log::Builder::new()
         .clear_targets()
-        .targets([
-            Target::new(TargetKind::LogDir { file_name: Some("Orga-Neo".into()) }),
-            Target::new(TargetKind::Stdout),
-        ])
+        .targets([Target::new(TargetKind::LogDir { file_name: Some("Orga-Neo".into()) }), Target::new(TargetKind::Stdout)])
         .level(log::LevelFilter::Info)
         .max_file_size(1_000_000)
         .rotation_strategy(RotationStrategy::KeepSome(3))
