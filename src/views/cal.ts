@@ -96,7 +96,7 @@ function eventDialog(e: Ev, isNew: boolean, day = "") {
     <div class="two"><div class="field"><label for="f-c">Kategorie</label><select class="inp" id="f-c" name="cat">${cats.map((c) => `<option value="${esc(c.id)}" ${c.id === e.cat ? "selected" : ""}>${esc(c.name)}</option>`).join("")}</select></div>
     <div class="field"><label for="f-o">Wo? <span class="opt">(freiwillig)</span></label><input class="inp" id="f-o" name="place" placeholder="Adresse oder Ort" value="${esc(e.place)}"></div></div>
     <div class="two"><div class="field"><label for="f-r">Wiederholen</label><select class="inp" id="f-r" name="rep">${opt(REPEATS, e.rep)}</select></div>
-    <div class="field"><label for="f-e">Erinnern</label><select class="inp" id="f-e" name="rem">${opt(REMINDERS, e.rem)}</select></div></div>
+    <div class="field"><label for="f-e">Erinnern</label><select class="inp" id="f-e" name="rem" aria-describedby="f-e-hint">${opt(REMINDERS, e.rem)}</select><div class="hint" id="f-e-hint">Erinnerungen erscheinen nur, solange Orga-Neo geöffnet ist.</div></div></div>
     <div class="field until-field"><label for="f-u">Wiederholen bis <span class="opt">(freiwillig)</span></label><input class="inp" id="f-u" name="until" type="date" value="${esc(e.until ?? "")}"><div class="hint">Leer lassen, wenn sich der Termin ohne Ende wiederholt.</div></div>
     <div class="field"><label for="f-n">Notiz <span class="opt">(freiwillig)</span></label><input class="inp" id="f-n" name="note" value="${esc(e.note)}"></div>
     ${isNew ? `<p class="hint-line">${ic("cake")}Einen Geburtstag? <button type="button" class="linkbtn" data-act="new-birthday">Geburtstag eintragen</button></p>` : ""}
