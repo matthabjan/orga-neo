@@ -166,6 +166,15 @@ struct AddedDoc {
     size: u64,
 }
 
+/// The answer of the commands that add documents.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct AddResult {
+    added: Vec<AddedDoc>,
+    /// Names of files skipped for being larger than MAX_DOC_SIZE.
+    too_large: Vec<String>,
+}
+
 #[tauri::command]
 fn status(app: AppHandle, state: State<AppState>, dirs: State<DataDirs>) -> Status {
     let s = state.0.lock().unwrap();
@@ -414,38 +423,26 @@ fn clear_secret_clip(clip: &SecretClip, round: Option<u64>) {
 }
 
 /// Encrypt the files at `paths` into the vault. Returns one entry per stored file.
-fn add_docs(state: &State<AppState>, originals: &State<Originals>, paths: Vec<PathBuf>) -> CmdResult<Vec<AddedDoc>> {
+fn add_docs(state: &State<AppState>, originals: &State<Originals>, paths: Vec<PathBuf>) -> CmdResult<AddResult> {
     let store = state.0.lock().unwrap();
     let mut origin = originals.0.lock().unwrap();
     origin.clear();
+    let files = store.add_files(paths, MAX_DOC_SIZE, new_id).map_err(e)?;
+    let name = |p: &Path| p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
     let mut added = Vec::new();
-    for path in paths {
-        let meta = std::fs::metadata(&path).map_err(io)?;
-        if !meta.is_file() {
-            continue;
-        }
-        if meta.len() > MAX_DOC_SIZE {
-            return Err("too_large".into());
-        }
-        let bytes = std::fs::read(&path).map_err(io)?;
-        let id = new_id();
-        store.add_doc(&id, &bytes).map_err(e)?;
-        origin.insert(id.clone(), path.clone());
-        added.push(AddedDoc {
-            id,
-            name: path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
-            size: meta.len(),
-        });
+    for f in files.added {
+        added.push(AddedDoc { name: name(&f.path), id: f.id.clone(), size: f.size });
+        origin.insert(f.id, f.path);
     }
-    Ok(added)
+    Ok(AddResult { added, too_large: files.too_large.iter().map(|p| name(p)).collect() })
 }
 
 /// Let the user pick files and store them encrypted. Cancelling adds nothing.
 #[tauri::command(async)]
-fn doc_pick_and_add(window: Window, state: State<AppState>, originals: State<Originals>) -> CmdResult<Vec<AddedDoc>> {
+fn doc_pick_and_add(window: Window, state: State<AppState>, originals: State<Originals>) -> CmdResult<AddResult> {
     need_unlocked(&state)?;
     let Some(picked) = dialog(&window, "Dokumente auswählen").blocking_pick_files() else {
-        return Ok(Vec::new());
+        return Ok(AddResult { added: Vec::new(), too_large: Vec::new() });
     };
     let paths = picked.into_iter().filter_map(|p| p.into_path().ok()).collect();
     add_docs(&state, &originals, paths)
@@ -453,7 +450,7 @@ fn doc_pick_and_add(window: Window, state: State<AppState>, originals: State<Ori
 
 /// Store the files most recently dropped onto the window.
 #[tauri::command(async)]
-fn doc_add_dropped(state: State<AppState>, originals: State<Originals>, dropped: State<Dropped>) -> CmdResult<Vec<AddedDoc>> {
+fn doc_add_dropped(state: State<AppState>, originals: State<Originals>, dropped: State<Dropped>) -> CmdResult<AddResult> {
     let paths = std::mem::take(&mut *dropped.0.lock().unwrap());
     add_docs(&state, &originals, paths)
 }

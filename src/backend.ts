@@ -14,6 +14,17 @@ export interface AddedDoc {
   size: number;
 }
 
+/** What adding documents did: the stored files, and the names of files skipped for being over 50 MB. */
+export interface AddResult {
+  added: AddedDoc[];
+  tooLarge: string[];
+}
+
+const nothingAdded = (): AddResult => ({ added: [], tooLarge: [] });
+
+/** Largest document, as in the desktop app (MAX_DOC_SIZE). */
+export const MAX_DOC_BYTES = 50 * 1024 * 1024;
+
 export interface Status {
   initialized: boolean;
   unlocked: boolean;
@@ -69,9 +80,9 @@ export interface Backend {
   /** Copy a password; it is removed from the clipboard after a minute (and kept out of the Windows clipboard history). */
   copySecret(text: string): Promise<void>;
   /** Let the user pick files and store them encrypted. */
-  pickAndAddDocs(): Promise<AddedDoc[]>;
+  pickAndAddDocs(): Promise<AddResult>;
   /** Store the files last dropped onto the window (desktop app only). */
-  addDroppedDocs(): Promise<AddedDoc[]>;
+  addDroppedDocs(): Promise<AddResult>;
   docRead(id: string): Promise<Uint8Array>;
   docDelete(id: string): Promise<void>;
   /** Save a decrypted copy. Resolves false when the user cancels. */
@@ -325,19 +336,23 @@ function browserBackend(): Backend {
         input.type = "file";
         input.multiple = true;
         input.onchange = async () => {
-          const out: AddedDoc[] = [];
+          const out = nothingAdded();
           for (const f of Array.from(input.files ?? [])) {
+            if (f.size > MAX_DOC_BYTES) {
+              out.tooLarge.push(f.name);
+              continue;
+            }
             const id = Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, "0")).join("");
             docs.set(id, new Uint8Array(await f.arrayBuffer()));
-            out.push({ id, name: f.name, size: f.size });
+            out.added.push({ id, name: f.name, size: f.size });
           }
           resolve(out);
         };
-        input.oncancel = () => resolve([]);
+        input.oncancel = () => resolve(nothingAdded());
         input.click();
       });
     },
-    addDroppedDocs: async () => [],
+    addDroppedDocs: async () => nothingAdded(),
     async docRead(id) {
       need();
       const d = docs.get(id);

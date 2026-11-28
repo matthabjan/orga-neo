@@ -92,6 +92,23 @@ pub enum Error {
 
 pub type Result<T> = std::result::Result<T, Error>;
 
+/// What `Store::add_files` did.
+#[derive(Debug, Default)]
+pub struct AddedFiles {
+    pub added: Vec<AddedFile>,
+    /// Skipped for their size; nothing of them was written.
+    pub too_large: Vec<PathBuf>,
+}
+
+/// One file stored as a document.
+#[derive(Debug)]
+pub struct AddedFile {
+    pub id: String,
+    /// Where it came from, for moving the original to the recycle bin later.
+    pub path: PathBuf,
+    pub size: u64,
+}
+
 /// Argon2id cost settings, stored in vault.json so they can be raised later.
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq)]
 pub struct Kdf {
@@ -672,6 +689,36 @@ impl Store {
         let out = encrypt_doc(key, id, bytes)?;
         fs::create_dir_all(self.dir.join("docs"))?;
         atomic_write(&path, &out)
+    }
+
+    /// Encrypt files from disk as new documents. A file larger than
+    /// `max_size` is skipped and named in `too_large`, so one oversized file
+    /// does not stop the others (whose encrypted copies would otherwise stay
+    /// on disk without a place in the list). Folders are skipped silently.
+    /// Any other error stops the batch, as before.
+    pub fn add_files(&self, paths: Vec<PathBuf>, max_size: u64, mut new_id: impl FnMut() -> String) -> Result<AddedFiles> {
+        self.key.as_ref().ok_or(Error::Locked)?;
+        let mut out = AddedFiles::default();
+        for path in paths {
+            let meta = fs::metadata(&path)?;
+            if !meta.is_file() {
+                continue;
+            }
+            if meta.len() > max_size {
+                out.too_large.push(path);
+                continue;
+            }
+            let bytes = fs::read(&path)?;
+            // it may have grown since the look at its size
+            if bytes.len() as u64 > max_size {
+                out.too_large.push(path);
+                continue;
+            }
+            let id = new_id();
+            self.add_doc(&id, &bytes)?;
+            out.added.push(AddedFile { id, path, size: bytes.len() as u64 });
+        }
+        Ok(out)
     }
 
     pub fn read_doc(&self, id: &str) -> Result<Vec<u8>> {
@@ -1316,6 +1363,45 @@ mod tests {
         s.lock();
         assert!(matches!(s.unlock_with_code(&old.recovery), Err(Error::WrongSecret)));
         s.unlock_with_code(&new.emergency).unwrap();
+    }
+
+    #[test]
+    fn an_oversized_file_is_skipped_and_the_others_are_added() {
+        let tmp = tempfile::tempdir().unwrap();
+        let src = tempfile::tempdir().unwrap();
+        let mut s = store(tmp.path());
+        s.create_vault(PW).unwrap();
+        let file = |name: &str, len: usize| {
+            let p = src.path().join(name);
+            fs::write(&p, vec![b'x'; len]).unwrap();
+            p
+        };
+        let paths = vec![file("a.pdf", 10), file("gross.mov", 101), src.path().to_path_buf(), file("b.pdf", 100)];
+        let mut n = 0;
+        let r = s
+            .add_files(paths, 100, || {
+                n += 1;
+                format!("id{n}")
+            })
+            .unwrap();
+        let ids: Vec<_> = r.added.iter().map(|f| f.id.as_str()).collect();
+        assert_eq!(ids, ["id1", "id2"], "the files before and after the large one");
+        assert_eq!(r.added[1].path, src.path().join("b.pdf"));
+        assert_eq!(r.added[1].size, 100);
+        assert_eq!(r.too_large, [src.path().join("gross.mov")]);
+        assert_eq!(s.read_doc("id2").unwrap(), vec![b'x'; 100]);
+        // nothing on disk for the skipped file
+        assert_eq!(fs::read_dir(tmp.path().join("docs")).unwrap().count(), 2);
+    }
+
+    #[test]
+    fn adding_files_needs_an_open_vault_and_stops_on_a_missing_file() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = store(tmp.path());
+        assert!(matches!(s.add_files(vec![], 1, || "x".into()), Err(Error::Locked)));
+        s.create_vault(PW).unwrap();
+        let r = s.add_files(vec![tmp.path().join("fehlt.pdf")], 100, || "x".into());
+        assert!(matches!(r, Err(Error::Io(_))));
     }
 
     #[test]
