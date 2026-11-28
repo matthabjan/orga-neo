@@ -98,4 +98,4 @@ Interface tests sit next to the code (`src/*.test.ts`): `io`, `office`, `state` 
 ### Notes
 
 - `Cargo.toml` optimises dependencies in dev profile because unoptimised Argon2 takes many seconds; `Store::with_kdf` lets tests use cheap KDF params.
-- The encryption has tests but no independent security review — treat changes to `orga-core` with care and keep the tests passing.
+- The encryption had an independent security review; its findings were addressed in 0.4.0 (commit `a35ab46`, PR #10). Later changes were not reviewed — treat changes to `orga-core` with care and keep the tests passing.
