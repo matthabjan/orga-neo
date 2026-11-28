@@ -141,7 +141,13 @@ export async function registerDocs(added: AddedDoc[]) {
 
 async function trashOriginals(ids: string[]) {
   const moved = await S.backend.docTrashOriginals(ids);
-  if (moved === ids.length) toast(ids.length === 1 ? "Abgelegt. Das Original liegt jetzt im Windows-Papierkorb." : `Abgelegt. Die ${ids.length} Originale liegen jetzt im Windows-Papierkorb.`);
+  // Until the recycle bin is emptied, the originals there are still readable.
+  if (moved === ids.length)
+    toast(
+      ids.length === 1
+        ? "Abgelegt. Das Original liegt jetzt im Windows-Papierkorb. Leeren Sie ihn, damit keine lesbare Kopie zurückbleibt."
+        : `Abgelegt. Die ${ids.length} Originale liegen jetzt im Windows-Papierkorb. Leeren Sie ihn, damit keine lesbaren Kopien zurückbleiben.`,
+    );
   else toast(`${ids.length - moved} von ${ids.length} Originalen konnten nicht in den Windows-Papierkorb verschoben werden. Sie liegen noch am alten Ort.`);
 }
 
@@ -284,7 +290,11 @@ act("open-external", async (el) => {
   if (!d) return;
   try {
     await S.backend.docOpen(d.id, fileName(d));
-    toast(S.backend.kind === "browser" ? "Kopie heruntergeladen." : "Die Datei wird geöffnet. Änderungen daran werden nicht in Orga-Neo gespeichert.");
+    toast(
+      S.backend.kind === "browser"
+        ? "Kopie heruntergeladen."
+        : "Die Datei wird geöffnet. Änderungen daran werden nicht in Orga-Neo gespeichert. Die lesbare Kopie wird gelöscht, sobald der Tresor schließt.",
+    );
   } catch (err) {
     toast(errorText(err));
   }

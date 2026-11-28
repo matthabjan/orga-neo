@@ -6,15 +6,20 @@
 //! dialogs opened here in Rust, or from files the user dropped onto the window,
 //! so a script in the webview cannot read or write arbitrary files.
 
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
+use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
+use std::time::{Duration, SystemTime};
 
 use orga_core::{Codes, Store};
 use rand::RngCore;
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use tauri::{ipc::Response, AppHandle, Emitter, Manager, State, Window};
 use tauri_plugin_dialog::{DialogExt, FileDialogBuilder};
+use zeroize::Zeroizing;
 
 /// Largest document the app accepts (bytes).
 const MAX_DOC_SIZE: u64 = 50 * 1024 * 1024;
@@ -33,6 +38,34 @@ struct Dropped(Mutex<Vec<PathBuf>>);
 /// UI can offer to move the originals to the recycle bin without ever
 /// handling a path.
 struct Originals(Mutex<HashMap<String, PathBuf>>);
+
+/// When the UI last reported input, and after how many idle minutes the
+/// vault closes. The UI locks the vault itself; this is the backstop in case
+/// the window stops running its timers.
+struct Idle {
+    last: Mutex<SystemTime>,
+    minutes: AtomicU64,
+}
+
+/// Extra time before the backstop locks, so the UI's own lock comes first.
+const IDLE_GRACE: Duration = Duration::from_secs(60);
+
+/// A password copied with `clipboard_copy_secret`. Only its hash is kept, to
+/// clear the clipboard later only if the password is still in it.
+#[derive(Default)]
+struct SecretClip(Mutex<ClipState>);
+
+#[derive(Default)]
+struct ClipState {
+    hash: Option<[u8; 32]>,
+    /// Counts copies, so an earlier timer leaves a newer copy alone.
+    round: u64,
+    /// Kept open: on Linux the clipboard content lives as long as this does.
+    board: Option<arboard::Clipboard>,
+}
+
+/// How long a copied password stays in the clipboard.
+const CLIP_TIME: Duration = Duration::from_secs(60);
 
 /// Where the data folder came from.
 #[derive(Clone, Copy, PartialEq)]
@@ -57,6 +90,17 @@ struct DataDirs {
 struct AppConfig {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     data_dir: Option<PathBuf>,
+    /// The vault write counter last seen on this computer, by data folder,
+    /// to notice a vault replaced by an older copy.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    seen: BTreeMap<String, Seen>,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct Seen {
+    vault: String,
+    generation: u64,
 }
 
 type CmdResult<T> = Result<T, String>;
@@ -94,6 +138,9 @@ struct Status {
     /// The chosen folder is not reachable (e.g. a USB stick is not plugged in).
     data_dir_missing: bool,
     log_dir: String,
+    /// The vault was set up before the code lock: a password change alone
+    /// keeps its key, so the UI suggests new codes along with it.
+    legacy_codes: bool,
 }
 
 #[derive(Serialize)]
@@ -114,6 +161,7 @@ fn status(app: AppHandle, state: State<AppState>, dirs: State<DataDirs>) -> Stat
         data_dir_fixed: source == DirSource::Env,
         data_dir_missing: source == DirSource::Chosen && !s.dir().is_dir(),
         log_dir: app.path().app_log_dir().map(|d| d.display().to_string()).unwrap_or_default(),
+        legacy_codes: s.is_initialized() && s.has_legacy_codes(),
     }
 }
 
@@ -127,26 +175,119 @@ fn save_open(state: State<AppState>, json: String) -> CmdResult<()> {
     state.0.lock().unwrap().write_open(&json).map_err(e)
 }
 
-#[tauri::command(async)]
-fn vault_create(state: State<AppState>, password: String) -> CmdResult<Codes> {
-    state.0.lock().unwrap().create_vault(&password).map_err(e)
-}
+// Secrets from the UI are wrapped in `Zeroizing` at once, so their memory is
+// wiped when the command ends.
 
 #[tauri::command(async)]
-fn vault_unlock(state: State<AppState>, password: String) -> CmdResult<()> {
-    state.0.lock().unwrap().unlock(&password).map_err(e)
+fn vault_create(state: State<AppState>, idle: State<Idle>, password: String) -> CmdResult<Codes> {
+    let password = Zeroizing::new(password);
+    let codes = state.0.lock().unwrap().create_vault(&password).map_err(e)?;
+    touch(&idle, None);
+    Ok(codes)
 }
 
+/// Open the vault. Resolves a warning code when the vault looks older than
+/// last time (`vault_older`) or its parts do not belong together (`vault_mixed`).
 #[tauri::command(async)]
-fn vault_unlock_code(state: State<AppState>, code: String) -> CmdResult<()> {
-    state.0.lock().unwrap().unlock_with_code(&code).map_err(e)
+fn vault_unlock(app: AppHandle, state: State<AppState>, idle: State<Idle>, password: String) -> CmdResult<Option<String>> {
+    let password = Zeroizing::new(password);
+    let mut store = state.0.lock().unwrap();
+    store.unlock(&password).map_err(e)?;
+    touch(&idle, None);
+    Ok(check_stamp(&app, &store))
+}
+
+/// Like `vault_unlock`, with the recovery or the emergency code.
+#[tauri::command(async)]
+fn vault_unlock_code(app: AppHandle, state: State<AppState>, idle: State<Idle>, code: String) -> CmdResult<Option<String>> {
+    let code = Zeroizing::new(code);
+    let mut store = state.0.lock().unwrap();
+    store.unlock_with_code(&code).map_err(e)?;
+    touch(&idle, None);
+    Ok(check_stamp(&app, &store))
 }
 
 #[tauri::command]
-fn vault_lock(app: AppHandle, state: State<AppState>, originals: State<Originals>) {
-    state.0.lock().unwrap().lock();
-    originals.0.lock().unwrap().clear();
-    remove_opened(&app);
+fn vault_lock(app: AppHandle) {
+    lock_all(&app);
+}
+
+/// Close the vault and clear everything readable it left behind: the paths
+/// of just-added originals, opened copies and a copied password.
+fn lock_all(app: &AppHandle) {
+    {
+        let state = app.state::<AppState>();
+        let mut store = state.0.lock().unwrap();
+        remember_stamp(app, &store);
+        store.lock();
+    }
+    app.state::<Originals>().0.lock().unwrap().clear();
+    remove_opened(app);
+    clear_secret_clip(&app.state::<SecretClip>(), None);
+}
+
+/// The UI saw input; `minutes` is its auto-lock setting.
+#[tauri::command]
+fn vault_touch(idle: State<Idle>, minutes: u32) {
+    touch(&idle, Some(minutes));
+}
+
+fn touch(idle: &Idle, minutes: Option<u32>) {
+    *idle.last.lock().unwrap() = SystemTime::now();
+    if let Some(m) = minutes {
+        idle.minutes.store(u64::from(m.clamp(1, 240)), Ordering::Relaxed);
+    }
+}
+
+/// Lock the vault when the UI has reported no input for longer than its own
+/// auto-lock time (plus a minute): the backstop if the window hangs.
+/// Wall-clock time, so a computer that slept counts as idle.
+fn watch_idle(app: AppHandle) {
+    std::thread::spawn(move || loop {
+        std::thread::sleep(Duration::from_secs(15));
+        let idle = app.state::<Idle>();
+        let limit = Duration::from_secs(idle.minutes.load(Ordering::Relaxed) * 60) + IDLE_GRACE;
+        let since = SystemTime::now().duration_since(*idle.last.lock().unwrap()).unwrap_or_default();
+        if since < limit || !app.state::<AppState>().0.lock().unwrap().is_unlocked() {
+            continue;
+        }
+        lock_all(&app);
+        log::info!("vault locked by the idle backstop");
+        let _ = app.emit("vault-locked", ());
+    });
+}
+
+/// After an unlock: compare the vault's write counter with the one last seen
+/// on this computer for this data folder.
+fn check_stamp(app: &AppHandle, store: &Store) -> Option<String> {
+    let st = store.stamp_info()?;
+    let config = read_config(app);
+    let seen = config.seen.get(&store.dir().display().to_string());
+    let warning = if !st.intact {
+        Some("vault_mixed")
+    } else {
+        match seen {
+            Some(seen) if st.stamped && seen.vault == st.vault_id && st.generation < seen.generation => Some("vault_older"),
+            // stamped before, unstamped now: an older copy, or rewritten by an older version
+            Some(_) if !st.stamped => Some("vault_older"),
+            _ => None,
+        }
+    };
+    if let Some(w) = warning {
+        log::warn!("vault check at unlock: {w}");
+    }
+    remember_stamp(app, store);
+    warning.map(String::from)
+}
+
+/// Note the open vault's write counter, so the next unlock can compare.
+fn remember_stamp(app: &AppHandle, store: &Store) {
+    let Some(st) = store.stamp_info().filter(|st| st.stamped) else { return };
+    let mut config = read_config(app);
+    config.seen.insert(store.dir().display().to_string(), Seen { vault: st.vault_id, generation: st.generation });
+    if write_config(app, &config).is_err() {
+        log::warn!("could not note the vault's write counter");
+    }
 }
 
 #[tauri::command]
@@ -156,24 +297,85 @@ fn vault_load(state: State<AppState>) -> CmdResult<String> {
 
 #[tauri::command]
 fn vault_save(state: State<AppState>, json: String) -> CmdResult<()> {
+    let json = Zeroizing::new(json);
     state.0.lock().unwrap().write_vault(&json).map_err(e)
 }
 
+/// New master password; `current` is the present master password or a code.
+/// Resolves whether the vault key was replaced too (false for vaults set up
+/// before the code lock, see `Status::legacy_codes`).
 #[tauri::command(async)]
-fn vault_change_password(state: State<AppState>, password: String) -> CmdResult<()> {
-    state.0.lock().unwrap().change_password(&password).map_err(e)
+fn vault_change_password(state: State<AppState>, current: String, password: String) -> CmdResult<bool> {
+    let (current, password) = (Zeroizing::new(current), Zeroizing::new(password));
+    state.0.lock().unwrap().change_password(&current, &password).map_err(e)
 }
 
 /// New codes and a new vault key; `password` is the current master password.
 #[tauri::command(async)]
 fn vault_new_codes(state: State<AppState>, password: String) -> CmdResult<Codes> {
+    let password = Zeroizing::new(password);
     state.0.lock().unwrap().new_codes(&password).map_err(e)
 }
 
-/// New master password, new codes and a new vault key at once.
+/// New master password, new codes and a new vault key at once; `current` is
+/// the present master password or a code.
 #[tauri::command(async)]
-fn vault_change_password_and_codes(state: State<AppState>, password: String) -> CmdResult<Codes> {
-    state.0.lock().unwrap().change_password_and_codes(&password).map_err(e)
+fn vault_change_password_and_codes(state: State<AppState>, current: String, password: String) -> CmdResult<Codes> {
+    let (current, password) = (Zeroizing::new(current), Zeroizing::new(password));
+    state.0.lock().unwrap().change_password_and_codes(&current, &password).map_err(e)
+}
+
+/// Copy a password to the clipboard, kept out of the Windows clipboard
+/// history and cloud clipboard. After a minute, on lock and on exit it is
+/// removed again, but only if it is still there.
+#[tauri::command(async)]
+fn clipboard_copy_secret(app: AppHandle, clip: State<SecretClip>, text: String) -> CmdResult<()> {
+    let text = Zeroizing::new(text);
+    let round = {
+        let mut c = clip.0.lock().unwrap();
+        if c.board.is_none() {
+            c.board = Some(arboard::Clipboard::new().map_err(clip_failed)?);
+        }
+        let set = c.board.as_mut().map(|b| b.set()).ok_or("clipboard_failed")?;
+        #[cfg(windows)]
+        let set = {
+            use arboard::SetExtWindows;
+            set.exclude_from_history().exclude_from_cloud().exclude_from_monitoring()
+        };
+        set.text(text.as_str()).map_err(clip_failed)?;
+        c.hash = Some(text_hash(&text));
+        c.round += 1;
+        c.round
+    };
+    std::thread::spawn(move || {
+        std::thread::sleep(CLIP_TIME);
+        clear_secret_clip(&app.state::<SecretClip>(), Some(round));
+    });
+    Ok(())
+}
+
+fn clip_failed(err: arboard::Error) -> String {
+    log::warn!("clipboard: {err}");
+    "clipboard_failed".into()
+}
+
+fn text_hash(text: &str) -> [u8; 32] {
+    Sha256::digest(text.as_bytes()).into()
+}
+
+/// Remove the copied password from the clipboard if it is still there, never
+/// something the user copied since. With `round`, only for that copy.
+fn clear_secret_clip(clip: &SecretClip, round: Option<u64>) {
+    let mut c = clip.0.lock().unwrap();
+    if round.is_some_and(|r| r != c.round) {
+        return; // a newer copy has its own timer
+    }
+    let Some(hash) = c.hash.take() else { return };
+    let Some(board) = c.board.as_mut() else { return };
+    let still_there = board.get_text().is_ok_and(|t| text_hash(&Zeroizing::new(t)) == hash);
+    if still_there && board.clear().is_err() {
+        log::warn!("clipboard could not be cleared");
+    }
 }
 
 /// Encrypt the files at `paths` into the vault. Returns one entry per stored file.
@@ -261,26 +463,42 @@ fn remove_opened(app: &AppHandle) {
     if !dir.exists() {
         return;
     }
-    make_writable(&dir);
+    prepare_removal(&dir);
     if std::fs::remove_dir_all(&dir).is_err() {
         log::info!("some opened copies are still in use and stay until later");
     }
 }
 
-/// Clear the read-only flag below `path`, which would otherwise stop deleting on Windows.
-fn make_writable(path: &Path) {
+/// Below `path`: clear the read-only flag (it would stop deleting on Windows)
+/// and overwrite each file with zeros, so the readable content is not simply
+/// left in free disk space. On SSDs this is best effort.
+fn prepare_removal(path: &Path) {
     let Ok(entries) = std::fs::read_dir(path) else { return };
     for entry in entries.flatten() {
         let p = entry.path();
         if p.is_dir() {
-            make_writable(&p);
+            prepare_removal(&p);
         } else if let Ok(meta) = std::fs::metadata(&p) {
             let mut perms = meta.permissions();
             #[allow(clippy::permissions_set_readonly_false)]
             perms.set_readonly(false);
             let _ = std::fs::set_permissions(&p, perms);
+            // fails while another program holds the file; it is deleted later
+            let _ = overwrite_with_zeros(&p, meta.len());
         }
     }
+}
+
+fn overwrite_with_zeros(path: &Path, len: u64) -> std::io::Result<()> {
+    let mut f = std::fs::OpenOptions::new().write(true).open(path)?;
+    let zeros = [0u8; 64 * 1024];
+    let mut left = len;
+    while left > 0 {
+        let n = left.min(zeros.len() as u64) as usize;
+        f.write_all(&zeros[..n])?;
+        left -= n as u64;
+    }
+    f.sync_all()
 }
 
 /// Decrypt a document into a temporary read-only copy and open it in the
@@ -462,7 +680,11 @@ fn data_dir_apply(app: AppHandle, state: State<AppState>, dirs: State<DataDirs>,
     let target = dirs.pending.lock().unwrap().take().ok_or("io: Bitte wählen Sie den Ordner noch einmal.")?;
     let mut store = state.0.lock().unwrap();
     let old = store.dir().display().to_string();
-    let remember = || write_config(&app, &AppConfig { data_dir: Some(target.clone()) });
+    let remember = || {
+        let mut config = read_config(&app);
+        config.data_dir = Some(target.clone());
+        write_config(&app, &config)
+    };
     match mode.as_str() {
         "move" => store.move_to(&target, remember).map_err(e)?,
         "use" if Store::has_data(&target) => {
@@ -484,7 +706,9 @@ fn data_dir_reset(app: AppHandle, state: State<AppState>, dirs: State<DataDirs>)
     if *dirs.source.lock().unwrap() == DirSource::Env {
         return Err("dir_fixed".into());
     }
-    write_config(&app, &AppConfig::default()).map_err(io)?;
+    let mut config = read_config(&app);
+    config.data_dir = None;
+    write_config(&app, &config).map_err(io)?;
     let dir = default_data_dir(&app);
     log::info!("data folder reset to {}", dir.display());
     *state.0.lock().unwrap() = Store::new(dir);
@@ -626,8 +850,11 @@ pub fn run() {
             app.manage(DataDirs { source: Mutex::new(source), pending: Mutex::new(None) });
             app.manage(Dropped(Mutex::new(Vec::new())));
             app.manage(Originals(Mutex::new(HashMap::new())));
+            app.manage(Idle { last: Mutex::new(SystemTime::now()), minutes: AtomicU64::new(10) });
+            app.manage(SecretClip::default());
             // Copies opened in another program during an earlier run.
             remove_opened(app.handle());
+            watch_idle(app.handle().clone());
             Ok(())
         })
         .on_window_event(on_window_event)
@@ -644,6 +871,8 @@ pub fn run() {
             vault_change_password,
             vault_new_codes,
             vault_change_password_and_codes,
+            vault_touch,
+            clipboard_copy_secret,
             doc_pick_and_add,
             doc_add_dropped,
             doc_read,
@@ -664,7 +893,7 @@ pub fn run() {
         .expect("error while starting Orga-Neo")
         .run(|app, event| {
             if let tauri::RunEvent::Exit = event {
-                remove_opened(app);
+                lock_all(app);
             }
         });
 }
