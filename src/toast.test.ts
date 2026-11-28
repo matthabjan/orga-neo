@@ -70,3 +70,13 @@ describe("errors", () => {
     expect(area().querySelector(".toast-err")).not.toBeNull();
   });
 });
+
+describe("a dialog that opens after the notice", () => {
+  it("takes the notice along, so its button can still be clicked", async () => {
+    toast("Notiz gelöscht.", { action: { label: "Rückgängig", run: () => {} } });
+    const d = document.getElementById("dlg") as HTMLDialogElement;
+    d.setAttribute("open", "");
+    await Promise.resolve(); // observers run after the change
+    expect(d.querySelector("[data-toast=action]")).not.toBeNull();
+  });
+});

@@ -2,7 +2,7 @@
 
 import { ic } from "../icons";
 import { BDAY_CAT, CAT_COLORS, Ev, Repeat, addDays, ageOn, fmt, newId, occurrences, parseYmd, relDay, startOfDay, ymd } from "../model";
-import { S, act, closeDialog, confirmDialog, esc, form, go, openDialog, render, saveOpen, toast } from "../state";
+import { S, act, closeDialog, confirmDialog, esc, form, go, openDialog, render, saveOpen, toast, offerUndo } from "../state";
 
 const WD = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
 const REPEATS: [Repeat, string][] = [["", "Nie"], ["weekly", "Jede Woche"], ["monthly", "Jeden Monat"], ["yearly", "Jedes Jahr"]];
@@ -138,11 +138,12 @@ act("delete-event", async (el) => {
   if (!e) return;
   const text = e.rep ? "Der Termin wiederholt sich. Alle Wiederholungen werden gelöscht." : "Der Termin wird endgültig gelöscht.";
   if (!(await confirmDialog(`„${e.title}“ löschen?`, text))) return;
+  const at = S.data.events.indexOf(e);
   S.data.events = S.data.events.filter((x) => x.id !== e.id);
   saveOpen();
   closeDialog();
   render();
-  toast("Termin gelöscht.");
+  offerUndo("Termin gelöscht.", () => S.data.events, (l) => (S.data.events = l), e, at);
 });
 
 form("event", (v) => {

@@ -1,8 +1,8 @@
 // Passwörter (inside the vault).
 
 import { ic } from "../icons";
-import { Pw, newId, strongPassword } from "../model";
-import { S, act, closeDialog, confirmDialog, esc, form, go, openDialog, render, saveVault, toast, toastError } from "../state";
+import { Pw, newId, putBack, strongPassword } from "../model";
+import { S, act, closeDialog, confirmDialog, esc, form, go, openDialog, render, saveVault, toast, undoToast, toastError } from "../state";
 
 const row = (p: Pw) =>
   `<li><button class="row" data-act="open-pw" data-id="${esc(p.id)}"><span class="av">${esc((p.name[0] ?? "?").toUpperCase())}</span><span><span class="t">${esc(p.name)}</span><br><span class="m">${esc(p.user) || "&nbsp;"}</span></span><span class="end">${esc(p.site)}</span></button></li>`;
@@ -95,11 +95,19 @@ act("copy", async (el) => {
 act("delete-pw", async (el) => {
   const p = S.vault?.passwords.find((x) => x.id === el.dataset.id);
   if (!p || !(await confirmDialog(`„${p.name}“ löschen?`, "Der Eintrag und das Passwort werden endgültig gelöscht."))) return;
+  const at = S.vault!.passwords.indexOf(p);
   S.vault!.passwords = S.vault!.passwords.filter((x) => x.id !== p.id);
   await saveVault();
   closeDialog();
   render();
-  toast("Eintrag gelöscht.");
+  undoToast("Eintrag gelöscht.", async () => {
+    // Locked meanwhile: the entry went with the closed vault's memory.
+    if (!S.vault) return toast("Der Tresor wurde inzwischen geschlossen. Der Eintrag lässt sich nicht mehr zurückholen.", { error: true });
+    S.vault.passwords = putBack(S.vault.passwords, p, at);
+    await saveVault();
+    render();
+    toast("Eintrag zurückgeholt.");
+  });
 });
 
 form("pw", async (v, f) => {

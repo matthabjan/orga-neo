@@ -2,7 +2,7 @@
 
 import { ic } from "../icons";
 import { Note, fmt, newId, parseYmd, ymd } from "../model";
-import { S, act, confirmDialog, esc, go, render, saveOpen, toast } from "../state";
+import { S, act, confirmDialog, esc, go, render, saveOpen, offerUndo } from "../state";
 
 const sorted = (list: Note[]) => [...list].sort((a, b) => Number(b.pin) - Number(a.pin) || b.date.localeCompare(a.date));
 
@@ -72,9 +72,10 @@ act("pin-note", (el) => {
 act("delete-note", async (el) => {
   const n = S.data.notes.find((x) => x.id === el.dataset.id);
   if (!n || !(await confirmDialog(`„${n.title || "Ohne Titel"}“ löschen?`, "Die Notiz wird endgültig gelöscht."))) return;
+  const at = S.data.notes.indexOf(n);
   S.data.notes = S.data.notes.filter((x) => x.id !== n.id);
   S.noteSel = "";
   saveOpen();
   render();
-  toast("Notiz gelöscht.");
+  offerUndo("Notiz gelöscht.", () => S.data.notes, (l) => (S.data.notes = l), n, at, () => (S.noteSel = n.id));
 });

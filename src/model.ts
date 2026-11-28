@@ -415,3 +415,14 @@ export function strongPassword(): string {
     if (/[A-Z]/.test(raw) && /[a-z]/.test(raw) && /\d/.test(raw)) return raw.match(/.{4}/g)!.join("-");
   }
 }
+
+/**
+ * `list` with `item` back at `index` (or at the end, if the list got shorter),
+ * for undoing a delete. Unchanged when an entry with that id is there already.
+ */
+export function putBack<T extends { id: string }>(list: T[], item: T, index: number): T[] {
+  if (list.some((x) => x.id === item.id)) return list;
+  const out = list.slice();
+  out.splice(Math.min(Math.max(index, 0), out.length), 0, item);
+  return out;
+}

@@ -2,7 +2,7 @@
 // (actions, forms, dialogs, toasts).
 
 import type { Backend, Codes } from "./backend";
-import { AreaId, OpenData, VaultData, emptyOpen, startOfDay, ymd } from "./model";
+import { AreaId, OpenData, VaultData, emptyOpen, putBack, startOfDay, ymd } from "./model";
 
 /** "loadfail": open.json could not be read at start. Nothing is saved while it shows. */
 export type SaveState = "saved" | "busy" | "failed";
@@ -296,13 +296,47 @@ export function toast(msg: string, opts: ToastOptions = {}) {
   if (ms !== null) toastTimer = window.setTimeout(hideToast, ms);
 }
 
+/** A notice after deleting, with a "Rückgängig" button that runs `undo`. */
+export function undoToast(msg: string, undo: () => void | Promise<void>) {
+  toast(msg, {
+    action: {
+      label: "Rückgängig",
+      run: () => {
+        void Promise.resolve()
+          .then(undo)
+          .catch((e) => toastError(e));
+      },
+    },
+  });
+}
+
+/**
+ * After deleting `item`, which stood at `at` in an open-data list: the notice
+ * with "Rückgängig", which puts it back, runs `reselect`, saves and redraws.
+ */
+export function offerUndo<T extends { id: string }>(msg: string, list: () => T[], setList: (l: T[]) => void, item: T, at: number, reselect?: () => void) {
+  undoToast(msg, () => {
+    setList(putBack(list(), item, at));
+    reselect?.();
+    saveOpen();
+    render();
+  });
+}
+
 /** Show an error until the user closes it. */
 export function toastError(err: unknown) {
   toast(errorText(err), { error: true });
 }
 
-// A notice shown inside a dialog moves to the page when that dialog closes,
-// so an error is not hidden with it. Capture: before the dialog empties itself.
+// A notice follows the dialogs: into one that opens later (e.g. a reminder
+// popping up over "Rückgängig"), and back to the page when its dialog
+// closes, so an error is not hidden with it.
+if (typeof MutationObserver !== "undefined")
+  new MutationObserver((changes) => {
+    for (const c of changes)
+      if (toastEl && c.target instanceof HTMLDialogElement && c.target.open && !c.target.contains(toastEl)) c.target.append(toastEl);
+  }).observe(document.documentElement, { attributes: true, attributeFilter: ["open"], subtree: true });
+// Capture: before the dialog empties itself.
 if (typeof document !== "undefined")
   document.addEventListener(
     "close",

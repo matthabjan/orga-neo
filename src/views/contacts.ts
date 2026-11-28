@@ -2,7 +2,7 @@
 
 import { ic } from "../icons";
 import { Contact, addDays, ageOn, fmt, initials, newId, occurrences, parseYmd, relLower, sortName, startOfDay } from "../model";
-import { S, act, closeDialog, confirmDialog, esc, form, go, openDialog, render, saveOpen, toast } from "../state";
+import { S, act, closeDialog, confirmDialog, esc, form, go, openDialog, render, saveOpen, toast, offerUndo } from "../state";
 
 export function vContacts(): string {
   const q = S.search.trim().toLowerCase();
@@ -86,11 +86,12 @@ act("edit-contact", (el) => {
 act("delete-contact", async (el) => {
   const c = S.data.contacts.find((x) => x.id === el.dataset.id);
   if (!c || !(await confirmDialog(`${c.name} löschen?`, "Der Kontakt und sein Geburtstag im Kalender werden endgültig gelöscht."))) return;
+  const at = S.data.contacts.indexOf(c);
   S.data.contacts = S.data.contacts.filter((x) => x.id !== c.id);
   S.contactSel = "";
   saveOpen();
   render();
-  toast("Kontakt gelöscht.");
+  offerUndo("Kontakt gelöscht.", () => S.data.contacts, (l) => (S.data.contacts = l), c, at, () => (S.contactSel = c.id));
 });
 
 form("contact", (v) => {
