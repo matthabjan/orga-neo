@@ -4,7 +4,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Project
 
-Orga-Neo is an early-prototype desktop organizer for seniors (appointments, contacts, notes, encrypted documents and passwords), version 0.5.0. Tauri 2 app: a framework-free TypeScript UI in `src/` and a Rust storage/crypto layer in `src-tauri/`. **All user-facing text is German**, and the audience is elderly users: large type, plain wording, one way back to the start page. Keep new UI text in the same calm, formal ("Sie") German. Real users keep real passwords and documents in it: treat every change as if a data loss would be yours to explain.
+Orga-Neo is an early-prototype desktop organizer for seniors (appointments, contacts, notes, encrypted documents and passwords), version 0.5.1. Tauri 2 app: a framework-free TypeScript UI in `src/` and a Rust storage/crypto layer in `src-tauri/`. **All user-facing text is German**, and the audience is elderly users: large type, plain wording, one way back to the start page. Keep new UI text in the same calm, formal ("Sie") German. Real users keep real passwords and documents in it: treat every change as if a data loss would be yours to explain.
 
 ## Compatibility (outranks everything else)
 
