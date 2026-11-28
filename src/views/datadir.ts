@@ -7,7 +7,7 @@ import { S, act, appName, confirmDialog, esc, flushOpen, toast } from "../state"
 const NOTE_KEY = "orga-neo:after-reload";
 
 /** Restart the interface on the new folder, with a message for after the reload. */
-function reloadWith(note: string) {
+export function reloadWith(note: string) {
   try {
     sessionStorage.setItem(NOTE_KEY, note);
   } catch {
@@ -44,6 +44,56 @@ export function vMissing(): string {
       <button class="btn ghost big" data-act="data-dir-reset">Standard-Speicherort verwenden</button></div>
   </div></div>`;
 }
+
+/**
+ * Full screen instead of the app while open.json (appointments, contacts,
+ * notes, settings) cannot be read. Carrying on would show an empty organizer
+ * and overwrite the file with the next change.
+ */
+export function vLoadFailed(): string {
+  return `<div class="setup"><div class="setup-top"><div class="brand"><span class="rings" aria-hidden="true"><i></i><i></i><i></i></span>${esc(appName())}</div></div>
+  <div class="setup-card"><h1>Ihre Termine, Kontakte und Notizen konnten nicht gelesen werden</h1>
+    <p class="lead">Die Datei mit diesen Daten ist beschädigt oder gerade nicht lesbar. Es wurde nichts gelöscht und nichts überschrieben. Ihre Passwörter und Dokumente sind davon nicht betroffen.</p>
+    <p class="lead">Versuchen Sie es zuerst noch einmal. Hilft das nicht, holen Sie die letzte Sicherung zurück: Orga-Neo hebt von den letzten Tagen je eine auf.</p>
+    <p class="ddir-path">${esc(S.dataDir)}</p>
+    <p class="err" id="form-err" role="alert"></p>
+    <div class="btnrow"><button class="btn pri big" style="--accent:var(--ink)" data-act="data-dir-retry" autofocus>Erneut versuchen</button>
+      <button class="btn sec big" data-act="open-restore">Letzte Sicherung zurückholen</button></div>
+    <p class="alt"><button class="linkbtn" data-act="open-empty">Ohne diese Daten neu beginnen</button></p>
+  </div></div>`;
+}
+
+act("open-restore", async (el) => {
+  const ok = await confirmDialog(
+    "Letzte Sicherung zurückholen?",
+    "Orga-Neo verwendet dann den Stand vom letzten Tag, an dem die Daten lesbar waren. Was Sie danach eingetragen haben, fehlt. Die beschädigte Datei bleibt im Ordner „backups“ erhalten.",
+    "Zurückholen",
+  );
+  if (!ok) return;
+  const btn = el as HTMLButtonElement;
+  btn.disabled = true;
+  let restored = false;
+  try {
+    restored = await S.backend.restoreOpen();
+  } finally {
+    btn.disabled = false;
+  }
+  if (restored) return reloadWith("Die Sicherung wurde zurückgeholt. Bitte prüfen Sie Ihre letzten Einträge.");
+  // Stays on screen, unlike a toast.
+  const err = document.getElementById("form-err");
+  if (err) err.textContent = "Es wurde keine lesbare Sicherung gefunden. Bitte ändern Sie nichts im Ordner und holen Sie sich Hilfe. Die Datei liegt weiterhin unverändert im Ordner oben.";
+});
+
+act("open-empty", async () => {
+  const ok = await confirmDialog(
+    "Ohne diese Daten neu beginnen?",
+    "Termine, Kontakte und Notizen beginnen dann leer. Die beschädigte Datei wird nicht gelöscht: Sie bleibt im Ordner „backups“, falls jemand sie später retten kann. Passwörter und Dokumente bleiben unverändert.",
+    "Leer beginnen",
+  );
+  if (!ok) return;
+  await S.backend.startEmptyOpen();
+  reloadWith("Orga-Neo beginnt mit leeren Terminen, Kontakten und Notizen. Die alte Datei liegt im Ordner „backups“.");
+});
 
 act("data-dir-retry", () => location.reload());
 

@@ -14,6 +14,34 @@ export interface AddedDoc {
   size: number;
 }
 
+/** What adding documents did: the stored files, and the names of files skipped for being over 50 MB. */
+export interface AddResult {
+  added: AddedDoc[];
+  tooLarge: string[];
+}
+
+const nothingAdded = (): AddResult => ({ added: [], tooLarge: [] });
+
+/** A folder picked for "Sicherung zurückholen", already checked. */
+export interface PickedBackup {
+  /** For display only; the path stays in the desktop app. */
+  path: string;
+  /** When its vault was last written, seconds since 1970. */
+  written: number | null;
+  docs: number;
+}
+
+/** A document file in the data folder that the document list does not know. */
+export interface FoundDoc {
+  id: string;
+  size: number;
+  /** File type guessed from the content, e.g. "pdf"; "bin" when unknown. */
+  ext: string;
+}
+
+/** Largest document, as in the desktop app (MAX_DOC_SIZE). */
+const MAX_DOC_BYTES = 50 * 1024 * 1024;
+
 export interface Status {
   initialized: boolean;
   unlocked: boolean;
@@ -24,7 +52,12 @@ export interface Status {
   dataDirMissing: boolean;
   /** Folder with the log file ("" in the browser). */
   logDir: string;
+  /** The vault was set up before 0.4: a password change alone keeps its key, so new codes are suggested with it. */
+  legacyCodes: boolean;
 }
+
+/** Said after unlocking when the vault looks older than last time on this computer, or its parts do not belong together. */
+export type VaultWarning = "vault_older" | "vault_mixed";
 
 /** A folder picked as new data folder. `path` is for display only. */
 export interface PickedDir {
@@ -40,23 +73,41 @@ export interface Backend {
   status(): Promise<Status>;
   loadOpen(): Promise<string>;
   saveOpen(json: string): Promise<void>;
+  /** After loadOpen() gave something unreadable: put the newest usable daily copy back. The unreadable file is kept in "backups". Resolves false when there is no usable copy. */
+  restoreOpen(): Promise<boolean>;
+  /** After loadOpen() gave something unreadable: move that file to "backups" and start without appointments, contacts and notes. */
+  startEmptyOpen(): Promise<void>;
   vaultCreate(password: string): Promise<Codes>;
-  vaultUnlock(password: string): Promise<void>;
-  vaultUnlockCode(code: string): Promise<void>;
+  /** Resolves a warning when the vault looks older than last time, else null. */
+  vaultUnlock(password: string): Promise<VaultWarning | null>;
+  vaultUnlockCode(code: string): Promise<VaultWarning | null>;
   vaultLock(): Promise<void>;
+  /** Report input while the vault is open; `minutes` is the auto-lock setting. The desktop app locks by itself if these stop. */
+  vaultTouch(minutes: number): void;
+  /** Called when the desktop app locked the vault by itself after a long pause. */
+  onVaultLocked(handler: () => void): void;
   vaultLoad(): Promise<string>;
   vaultSave(json: string): Promise<void>;
-  vaultChangePassword(password: string): Promise<void>;
+  /** `current` is the present master password or a code. Resolves whether the vault key was replaced too (false for vaults from before 0.4). */
+  vaultChangePassword(current: string, password: string): Promise<boolean>;
   /** New codes and a new vault key; needs the current master password. */
   vaultNewCodes(password: string): Promise<Codes>;
-  /** New master password, new codes and a new vault key at once. */
-  vaultChangePasswordAndCodes(password: string): Promise<Codes>;
+  /** New master password, new codes and a new vault key at once; `current` is the present master password or a code. */
+  vaultChangePasswordAndCodes(current: string, password: string): Promise<Codes>;
+  /** Copy a password; it is removed from the clipboard after a minute (and kept out of the Windows clipboard history). */
+  copySecret(text: string): Promise<void>;
   /** Let the user pick files and store them encrypted. */
-  pickAndAddDocs(): Promise<AddedDoc[]>;
+  pickAndAddDocs(): Promise<AddResult>;
   /** Store the files last dropped onto the window (desktop app only). */
-  addDroppedDocs(): Promise<AddedDoc[]>;
+  addDroppedDocs(): Promise<AddResult>;
   docRead(id: string): Promise<Uint8Array>;
   docDelete(id: string): Promise<void>;
+  /** Pick and check a backup folder for a restore. Resolves null on cancel; nothing changes yet. */
+  restorePick(): Promise<PickedBackup | null>;
+  /** Restore the picked backup. The replaced data is kept in a folder inside the data folder, whose name this resolves. Locks the vault. */
+  restoreApply(): Promise<string>;
+  /** Document files not in the list (`known`: all listed ids, also those in the Papierkorb) that this vault opens. Never deletes. */
+  docsUnlisted(known: string[]): Promise<FoundDoc[]>;
   /** Save a decrypted copy. Resolves false when the user cancels. */
   docExport(id: string, fileName: string): Promise<boolean>;
   /** Move the original files of just-added documents to the recycle bin, each only if its encrypted copy matches. Resolves how many were moved. */
@@ -70,6 +121,8 @@ export interface Backend {
   saveTextFile(fileName: string, contents: string): Promise<boolean>;
   /** Called with the number of files dropped onto the window. The paths stay in Rust. */
   onFileDrop(handler: (count: number) => void): void;
+  /** Runs `handler` when the window is asked to close, before it closes. Closing goes ahead after at most a few seconds, even if `handler` fails. */
+  onCloseRequested(handler: () => Promise<void>): void;
   bringToFront(): Promise<void>;
   /** Version of the running program, e.g. "0.2.0". */
   appVersion(): Promise<string>;
@@ -104,21 +157,33 @@ async function tauriBackend(): Promise<Backend> {
     status: () => invoke("status"),
     loadOpen: () => invoke("load_open"),
     saveOpen: (json) => invoke("save_open", { json }),
+    restoreOpen: () => invoke("open_restore_backup"),
+    startEmptyOpen: () => invoke("open_start_empty"),
     vaultCreate: (password) => invoke("vault_create", { password }),
     vaultUnlock: (password) => invoke("vault_unlock", { password }),
     vaultUnlockCode: (code) => invoke("vault_unlock_code", { code }),
     vaultLock: () => invoke("vault_lock"),
+    vaultTouch(minutes) {
+      void invoke("vault_touch", { minutes }).catch(() => {});
+    },
+    onVaultLocked(handler) {
+      void listen("vault-locked", () => handler());
+    },
     vaultLoad: () => invoke("vault_load"),
     vaultSave: (json) => invoke("vault_save", { json }),
-    vaultChangePassword: (password) => invoke("vault_change_password", { password }),
+    vaultChangePassword: (current, password) => invoke("vault_change_password", { current, password }),
     vaultNewCodes: (password) => invoke("vault_new_codes", { password }),
-    vaultChangePasswordAndCodes: (password) => invoke("vault_change_password_and_codes", { password }),
+    vaultChangePasswordAndCodes: (current, password) => invoke("vault_change_password_and_codes", { current, password }),
+    copySecret: (text) => invoke("clipboard_copy_secret", { text }),
     pickAndAddDocs: () => invoke("doc_pick_and_add"),
     addDroppedDocs: () => invoke("doc_add_dropped"),
     async docRead(id) {
       return new Uint8Array(await invoke<ArrayBuffer>("doc_read", { id }));
     },
     docDelete: (id) => invoke("doc_delete", { id }),
+    docsUnlisted: (known) => invoke("docs_unlisted", { known }),
+    restorePick: () => invoke("backup_restore_pick"),
+    restoreApply: () => invoke("backup_restore_apply"),
     docExport: (id, fileName) => invoke("doc_export", { id, fileName }),
     async docExportAll(items) {
       return (await invoke<number | null>("doc_export_all", { items })) ?? -1;
@@ -129,6 +194,13 @@ async function tauriBackend(): Promise<Backend> {
     saveTextFile: (fileName, contents) => invoke("save_text_file", { fileName, contents }),
     onFileDrop(handler) {
       void listen<number>("files-dropped", (ev) => handler(ev.payload));
+    },
+    onCloseRequested(handler) {
+      // The window closes when this resolves (needs core:window:allow-destroy).
+      // It must never hang or fail: at most 3 s, errors are already reported.
+      void getCurrentWindow().onCloseRequested(async () => {
+        await Promise.race([handler().catch(() => {}), new Promise((r) => setTimeout(r, 3000))]);
+      });
     },
     async bringToFront() {
       const w = getCurrentWindow();
@@ -187,6 +259,15 @@ function browserBackend(): Backend {
   const need = () => {
     if (!unlocked) throw "locked";
   };
+  const isCode = (c: string) => {
+    const codes = JSON.parse(get("codes") ?? "{}") as Partial<Codes>;
+    return norm(c) === norm(codes.recovery ?? "-") || norm(c) === norm(codes.emergency ?? "-");
+  };
+  /** The present master password or one of the codes, like the desktop app asks for. */
+  const checkCurrent = (current: string) => {
+    if (current !== get("pw") && !isCode(current)) throw "wrong_secret";
+  };
+  let clipTimer = 0;
   const desktopOnly = async (): Promise<never> => {
     throw "io: Nur in der installierten App möglich";
   };
@@ -211,9 +292,15 @@ function browserBackend(): Backend {
       dataDirFixed: true,
       dataDirMissing: false,
       logDir: "",
+      legacyCodes: false,
     }),
     loadOpen: async () => get("open") ?? "",
     saveOpen: async (json) => set("open", json),
+    // The browser stand-in keeps no daily copies.
+    restoreOpen: async () => false,
+    async startEmptyOpen() {
+      localStorage.removeItem(K + "open");
+    },
     async vaultCreate(password) {
       if (password.length < 10) throw "weak_password";
       set("pw", password);
@@ -224,15 +311,18 @@ function browserBackend(): Backend {
     async vaultUnlock(password) {
       if (get("pw") !== password) throw "wrong_secret";
       unlocked = true;
+      return null;
     },
     async vaultUnlockCode(c) {
-      const codes = JSON.parse(get("codes") ?? "{}") as Partial<Codes>;
-      if (norm(c) !== norm(codes.recovery ?? "-") && norm(c) !== norm(codes.emergency ?? "-")) throw "wrong_secret";
+      if (!isCode(c)) throw "wrong_secret";
       unlocked = true;
+      return null;
     },
     async vaultLock() {
       unlocked = false;
     },
+    vaultTouch() {},
+    onVaultLocked() {},
     async vaultLoad() {
       need();
       return get("vault") ?? "";
@@ -241,21 +331,29 @@ function browserBackend(): Backend {
       need();
       set("vault", json);
     },
-    async vaultChangePassword(password) {
+    async vaultChangePassword(current, password) {
       need();
       if (password.length < 10) throw "weak_password";
+      checkCurrent(current);
       set("pw", password);
+      return true;
     },
     async vaultNewCodes(password) {
       need();
       if (get("pw") !== password) throw "wrong_secret";
       return makeCodes();
     },
-    async vaultChangePasswordAndCodes(password) {
+    async vaultChangePasswordAndCodes(current, password) {
       need();
       if (password.length < 10) throw "weak_password";
+      checkCurrent(current);
       set("pw", password);
       return makeCodes();
+    },
+    async copySecret(text) {
+      await navigator.clipboard.writeText(text);
+      clearTimeout(clipTimer);
+      clipTimer = window.setTimeout(() => void navigator.clipboard.writeText("").catch(() => {}), 60_000);
     },
     pickAndAddDocs() {
       need();
@@ -264,24 +362,35 @@ function browserBackend(): Backend {
         input.type = "file";
         input.multiple = true;
         input.onchange = async () => {
-          const out: AddedDoc[] = [];
+          const out = nothingAdded();
           for (const f of Array.from(input.files ?? [])) {
+            if (f.size > MAX_DOC_BYTES) {
+              out.tooLarge.push(f.name);
+              continue;
+            }
             const id = Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => b.toString(16).padStart(2, "0")).join("");
             docs.set(id, new Uint8Array(await f.arrayBuffer()));
-            out.push({ id, name: f.name, size: f.size });
+            out.added.push({ id, name: f.name, size: f.size });
           }
           resolve(out);
         };
-        input.oncancel = () => resolve([]);
+        input.oncancel = () => resolve(nothingAdded());
         input.click();
       });
     },
-    addDroppedDocs: async () => [],
+    addDroppedDocs: async () => nothingAdded(),
     async docRead(id) {
       need();
       const d = docs.get(id);
       if (!d) throw "io: Dokument nur in dieser Browser-Sitzung verfügbar";
       return d;
+    },
+    restorePick: desktopOnly,
+    restoreApply: desktopOnly,
+    async docsUnlisted(known) {
+      need();
+      const listed = new Set(known);
+      return [...docs].filter(([id]) => !listed.has(id)).map(([id, bytes]) => ({ id, size: bytes.length, ext: "bin" }));
     },
     async docDelete(id) {
       docs.delete(id);
@@ -306,6 +415,10 @@ function browserBackend(): Backend {
       return true;
     },
     onFileDrop() {},
+    onCloseRequested(handler) {
+      // localStorage writes at once, before the page goes.
+      window.addEventListener("pagehide", () => void handler().catch(() => {}));
+    },
     async bringToFront() {
       window.focus();
     },

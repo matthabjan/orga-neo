@@ -3,7 +3,7 @@
 import { ic } from "../icons";
 import { addSampleOpen, addSampleVault } from "../sample";
 import { S, act, appName, applySettings, errorText, esc, form, go, render, saveOpen, saveVault } from "../state";
-import { codesHtml, rememberCodes } from "./settings";
+import { codesHtml, rememberCodes, setCodesPending } from "./settings";
 import { loadVault } from "./vault";
 
 export function vSetup(): string {
@@ -20,7 +20,7 @@ export function vSetup(): string {
       <button class="btn pri big" style="--accent:var(--ink)">Weiter</button></form>`;
   else if (st.step === 2)
     body = `<form data-form="setup-master" novalidate><h1>Ihr Master-Passwort</h1>
-      <p class="lead">Es schützt Ihre Passwörter und Dokumente. Es ist das einzige Passwort, das Sie sich künftig merken müssen. Gut geeignet sind drei oder vier Wörter hintereinander, zum Beispiel „Garten-Mond-Kiesel-71“.</p>
+      <p class="lead">Es schützt Ihre Passwörter und Dokumente. Es ist das einzige Passwort, das Sie sich künftig merken müssen. Gut geeignet sind vier Wörter, die nicht zusammengehören und die Sie sich selbst ausdenken, zum Beispiel „Garten-Mond-Kiesel-Laterne“ (bitte nicht genau dieses).</p>
       <div class="field"><label for="su-a">Master-Passwort</label><div class="pw-wrap"><input class="inp big" id="su-a" name="a" type="password" autocomplete="new-password" autofocus><button class="btn ghost" type="button" data-act="toggle-secret" data-for="su-a su-b">${ic("eye")}<span>Zeigen</span></button></div><div class="hint">Mindestens 10 Zeichen</div></div>
       <div class="field"><label for="su-b">Noch einmal eingeben</label><input class="inp big" id="su-b" name="b" type="password" autocomplete="new-password"></div>
       <p class="err" id="form-err" role="alert"></p>
@@ -57,14 +57,20 @@ form("setup-master", async (v, f) => {
   btn.disabled = true;
   try {
     const codes = await S.backend.vaultCreate(v.a);
+    S.legacyCodes = false;
     S.setup.codes = codes;
     rememberCodes(codes);
     await loadVault();
     S.data.settings.firstName = S.setup.firstName;
+    // The codes exist from here on, but nobody has printed them yet. If the
+    // app closes before step 3 is confirmed, it reminds after the next start.
+    S.data.settings.codesPending = true;
     if (S.setup.sample) {
       addSampleOpen(S.data);
       addSampleVault(S.vault!);
-      await saveVault();
+      // Only made-up entries: a failed save must not stop the setup, whose
+      // vault already exists (a second try would be refused).
+      await saveVault().catch(() => {});
     }
     saveOpen();
     applySettings();
@@ -79,5 +85,7 @@ form("setup-master", async (v, f) => {
 form("setup-done", (v) => {
   if (v.ok !== "on") return void (document.getElementById("form-err")!.textContent = "Bitte bestätigen Sie, dass Sie die Codes gesichert haben.");
   S.setup.codes = null;
+  rememberCodes(null);
+  setCodesPending(false);
   go("home");
 });

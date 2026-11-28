@@ -2,7 +2,7 @@
 // and the "Programm" card in the settings.
 
 import { ic } from "../icons";
-import { S, act, errorText, esc, flushOpen, render, toast } from "../state";
+import { S, act, errorText, esc, flushOpen, render, toast, toastError } from "../state";
 
 let busy = false;
 /** Progress or error text that replaces the offer while updating. */
@@ -79,7 +79,7 @@ act("update-check", async (el) => {
     render();
   } catch (e) {
     render();
-    toast(errorText(e));
+    toastError(e);
   }
 });
 

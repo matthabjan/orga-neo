@@ -2,11 +2,11 @@
 // On disk every document is one encrypted file; folders exist only in the app.
 // Deleted documents wait TRASH_DAYS days in the Papierkorb before their file goes.
 
-import type { AddedDoc } from "../backend";
+import type { AddResult, FoundDoc } from "../backend";
 import { ic } from "../icons";
 import { DocFolder, DocMeta, TRASH_DAYS, daysSinceBackup, expiredDocs, fmt, folderPath, newId, parseYmd, purgeDay, ymd } from "../model";
 import type { Sheet } from "../office";
-import { S, act, closeDialog, confirmDialog, errorText, esc, form, go, openDialog, render, saveOpen, saveVault, toast } from "../state";
+import { S, act, closeDialog, confirmDialog, errorText, esc, form, go, openDialog, render, saveOpen, saveVault, toast, toastError } from "../state";
 
 /** Shown by the webview itself. */
 const MIME: Record<string, string> = { pdf: "application/pdf", jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", gif: "image/gif", webp: "image/webp", bmp: "image/bmp", txt: "text/plain" };
@@ -111,9 +111,29 @@ const folderOptions = (sel: string) =>
 /** Documents just added whose originals the user is being asked about. */
 let pendingOriginals: string[] = [];
 
+/** Files of the last batch skipped for their size, said in the notice that ends the batch. */
+let skippedNote = "";
+
+/** The sentence about files skipped for being too large, or "". */
+export function tooLargeNote(names: string[]): string {
+  if (!names.length) return "";
+  const shown = names.slice(0, 5).map((n) => `„${n}“`).join(", ");
+  const more = names.length > 5 ? ` und ${names.length - 5} weitere` : "";
+  return `Nicht abgelegt, weil größer als 50 MB: ${shown}${more}.`;
+}
+
+/** The last notice of adding documents; it stays until closed when files were skipped. */
+function batchNotice(msg: string) {
+  const extra = skippedNote;
+  skippedNote = "";
+  toast(extra ? `${msg} ${extra}` : msg, { error: !!extra });
+}
+
 /** Register freshly encrypted files in the document list. */
-export async function registerDocs(added: AddedDoc[]) {
-  if (!S.vault || !added.length) return;
+export async function registerDocs({ added, tooLarge }: AddResult) {
+  skippedNote = tooLargeNote(tooLarge);
+  if (!S.vault) return;
+  if (!added.length) return void (skippedNote && batchNotice("Es wurde nichts abgelegt."));
   const folder = S.docFolder && S.docFolder !== TRASH ? S.docFolder : S.vault.folders[0]?.id || "";
   for (const a of added) S.vault.docs.push({ id: a.id, title: a.name.replace(/\.[^.]+$/, ""), folder, file: a.name, size: a.size, date: ymd(new Date()) });
   await saveVault();
@@ -122,7 +142,7 @@ export async function registerDocs(added: AddedDoc[]) {
   const stored = added.length === 1 ? `„${added[0].name}“ abgelegt.` : `${added.length} Dokumente abgelegt.`;
   const how = S.data.settings.originals;
   // The browser stand-in never knows where a file came from.
-  if (S.backend.kind === "browser" || how === "keep") return toast(stored);
+  if (S.backend.kind === "browser" || how === "keep") return batchNotice(stored);
   if (how === "trash") return trashOriginals(added.map((a) => a.id));
   pendingOriginals = added.map((a) => a.id);
   const one = added.length === 1;
@@ -132,17 +152,25 @@ export async function registerDocs(added: AddedDoc[]) {
       : "";
   openDialog(`<div class="dh"><h2 id="dlg-title">${one ? "Original-Datei" : "Original-Dateien"} in den Windows-Papierkorb?</h2><button type="button" class="iconbtn x" data-act="close" aria-label="Schließen">${ic("x")}</button></div>
     <div class="db"><p>${one ? `„${esc(added[0].name)}“ ist jetzt verschlüsselt in Orga-Neo abgelegt. Die ursprüngliche Datei liegt aber weiterhin ungeschützt auf Ihrem Computer.` : `${added.length} Dokumente sind jetzt verschlüsselt in Orga-Neo abgelegt. Die ursprünglichen Dateien liegen aber weiterhin ungeschützt auf Ihrem Computer.`}</p>
+      ${skippedNote ? `<p class="err">${esc(skippedNote)}</p>` : ""}
       <p>Orga-Neo prüft vorher, ob die verschlüsselte Kopie vollständig ist. Aus dem Windows-Papierkorb können Sie ${one ? "die Datei" : "die Dateien"} bei Bedarf zurückholen.</p>
       ${tip}
       <label class="check" style="margin-top:1rem"><input type="checkbox" id="orig-remember"><span>Diese Entscheidung merken und nicht mehr fragen</span></label>
       <div class="hint">Sie können das jederzeit in den Einstellungen unter „Sicherheit“ ändern.</div></div>
     <div class="df"><button type="button" class="btn sec" data-act="originals" data-v="keep">${one ? "Original behalten" : "Originale behalten"}</button><button type="button" class="btn pri" style="--accent:var(--blue)" data-act="originals" data-v="trash">In den Windows-Papierkorb</button></div>`);
+  skippedNote = ""; // said in the question above
 }
 
 async function trashOriginals(ids: string[]) {
   const moved = await S.backend.docTrashOriginals(ids);
-  if (moved === ids.length) toast(ids.length === 1 ? "Abgelegt. Das Original liegt jetzt im Windows-Papierkorb." : `Abgelegt. Die ${ids.length} Originale liegen jetzt im Windows-Papierkorb.`);
-  else toast(`${ids.length - moved} von ${ids.length} Originalen konnten nicht in den Windows-Papierkorb verschoben werden. Sie liegen noch am alten Ort.`);
+  // Until the recycle bin is emptied, the originals there are still readable.
+  if (moved === ids.length)
+    batchNotice(
+      ids.length === 1
+        ? "Abgelegt. Das Original liegt jetzt im Windows-Papierkorb. Leeren Sie ihn, damit keine lesbare Kopie zurückbleibt."
+        : `Abgelegt. Die ${ids.length} Originale liegen jetzt im Windows-Papierkorb. Leeren Sie ihn, damit keine lesbaren Kopien zurückbleiben.`,
+    );
+  else batchNotice(`${ids.length - moved} von ${ids.length} Originalen konnten nicht in den Windows-Papierkorb verschoben werden. Sie liegen noch am alten Ort.`);
 }
 
 act("originals", async (el) => {
@@ -155,7 +183,7 @@ act("originals", async (el) => {
   pendingOriginals = [];
   closeDialog();
   if (choice === "trash") await trashOriginals(ids);
-  else toast(ids.length === 1 ? "Abgelegt. Das Original bleibt, wo es war." : "Abgelegt. Die Originale bleiben, wo sie waren.");
+  else batchNotice(ids.length === 1 ? "Abgelegt. Das Original bleibt, wo es war." : "Abgelegt. Die Originale bleiben, wo sie waren.");
 });
 
 // ---------- viewing ----------
@@ -270,7 +298,7 @@ act("add-docs", async () => {
   try {
     await registerDocs(await S.backend.pickAndAddDocs());
   } catch (e) {
-    toast(errorText(e));
+    toastError(e);
   }
 });
 act("open-doc", async (el) => {
@@ -284,9 +312,13 @@ act("open-external", async (el) => {
   if (!d) return;
   try {
     await S.backend.docOpen(d.id, fileName(d));
-    toast(S.backend.kind === "browser" ? "Kopie heruntergeladen." : "Die Datei wird geöffnet. Änderungen daran werden nicht in Orga-Neo gespeichert.");
+    toast(
+      S.backend.kind === "browser"
+        ? "Kopie heruntergeladen."
+        : "Die Datei wird geöffnet. Änderungen daran werden nicht in Orga-Neo gespeichert. Die lesbare Kopie wird gelöscht, sobald der Tresor schließt.",
+    );
   } catch (err) {
-    toast(errorText(err));
+    toastError(err);
   }
 });
 act("export-doc", async (el) => {
@@ -295,7 +327,7 @@ act("export-doc", async (el) => {
   try {
     if (await S.backend.docExport(d.id, fileName(d))) toast("Kopie gespeichert. Diese Kopie ist nicht verschlüsselt.");
   } catch (err) {
-    toast(errorText(err));
+    toastError(err);
   }
 });
 act("delete-doc", async (el) => {
@@ -336,9 +368,76 @@ async function purge(list: DocMeta[]): Promise<number> {
   return gone.size;
 }
 
+// ---------- document files missing from the list ----------
+
+export const FOUND_FOLDER = "Wiedergefundene Dokumente";
+const FOUND_TITLE = "Wiedergefundenes Dokument";
+
+/** Found after this unlock and waiting for the user's answer. */
+let pendingFound: FoundDoc[] = [];
+/** Answered "Jetzt nicht" since the app started: not asked again until a restart. */
+const notNow = new Set<string>();
+
+/** After unlocking: offer to list again document files the list does not know. Never deletes. */
+export async function offerUnlisted() {
+  if (!S.vault) return;
+  let found: FoundDoc[];
+  try {
+    found = await S.backend.docsUnlisted(S.vault.docs.map((d) => d.id));
+  } catch (e) {
+    // only a help: it must not disturb the unlock
+    return S.backend.logError(`Looking for unlisted documents failed: ${errorText(e)}`);
+  }
+  pendingFound = found.filter((f) => !notNow.has(f.id));
+  if (!pendingFound.length) return;
+  const one = pendingFound.length === 1;
+  openDialog(`<div class="dh"><h2 id="dlg-title">${one ? "Ein Dokument wiedergefunden" : `${pendingFound.length} Dokumente wiedergefunden`}</h2></div>
+    <div class="db"><p>In Ihrem Datenordner ${one ? "liegt ein verschlüsseltes Dokument, das" : `liegen ${pendingFound.length} verschlüsselte Dokumente, die`} in Ihrer Liste fehlen. Das kann nach einer Störung beim Ablegen passieren.</p>
+      <p>Orga-Neo kann ${one ? "es" : "sie"} im Ordner „${FOUND_FOLDER}“ wieder aufführen. Die ursprünglichen Namen sind nicht bekannt; Sie können ${one ? "es" : "sie"} danach umbenennen.</p>
+      <p class="hint-line">Verwenden Sie Orga-Neo auch auf einem anderen Computer? Dann wählen Sie besser „Jetzt nicht“, bis dort alles fertig übertragen ist. Gelöscht wird in keinem Fall etwas.</p></div>
+    <div class="df"><button type="button" class="btn ghost" data-act="found-later">Jetzt nicht</button><button type="button" class="btn pri" style="--accent:var(--blue)" data-act="found-add">Wieder aufführen</button></div>`);
+}
+
+/** List found document files again, in their own folder, under their existing ids. */
+export async function addFound(found: FoundDoc[]) {
+  const v = S.vault;
+  if (!v || !found.length) return;
+  let folder = v.folders.find((f) => f.name === FOUND_FOLDER && !f.parent);
+  if (!folder) v.folders.push((folder = { id: newId(), name: FOUND_FOLDER, parent: "" }));
+  const listed = new Set(v.docs.map((d) => d.id));
+  let n = v.docs.filter((d) => d.title.startsWith(FOUND_TITLE)).length;
+  for (const f of found) {
+    if (listed.has(f.id)) continue;
+    const title = `${FOUND_TITLE} ${++n}`;
+    v.docs.push({ id: f.id, title, folder: folder.id, file: `${title}.${f.ext}`, size: f.size, date: ymd(new Date()) });
+  }
+  await saveVault();
+  S.docFolder = folder.id;
+}
+
+act("found-add", async () => {
+  const found = pendingFound;
+  pendingFound = [];
+  closeDialog();
+  await addFound(found);
+  go("docs");
+  toast(found.length === 1 ? `Das Dokument steht jetzt in „${FOUND_FOLDER}“.` : `Die ${found.length} Dokumente stehen jetzt in „${FOUND_FOLDER}“.`);
+});
+act("found-later", () => {
+  for (const f of pendingFound) notNow.add(f.id);
+  pendingFound = [];
+  closeDialog();
+});
+
 /** After unlocking: remove documents that have been in the Papierkorb long enough. */
 export async function purgeExpired() {
-  if (S.vault) await purge(expiredDocs(S.vault.docs, new Date()));
+  if (!S.vault) return;
+  try {
+    await purge(expiredDocs(S.vault.docs, new Date()));
+  } catch {
+    // A failed save here must not stop the unlock; it is logged, and the
+    // list is written with the next save.
+  }
 }
 
 act("purge-doc", async (el) => {
@@ -386,7 +485,7 @@ form("doc", async (v) => {
   render();
   toast("Dokument gespeichert.");
 });
-form("folder", async (v) => {
+form("folder", async (v, el) => {
   const name = v.name.trim();
   if (!name) return void (document.getElementById("form-err")!.textContent = "Bitte geben Sie dem Ordner einen Namen.");
   const list = S.vault!.folders;
@@ -396,6 +495,8 @@ form("folder", async (v) => {
     const f = { id: newId(), name, parent: v.parent };
     list.push(f);
     S.docFolder = f.id;
+    // A retry after a failed save renames this folder instead of adding another.
+    el.querySelector<HTMLInputElement>("[name=id]")!.value = f.id;
   }
   await saveVault();
   closeDialog();

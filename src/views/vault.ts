@@ -2,8 +2,9 @@
 
 import { ic } from "../icons";
 import { AreaId, normalizeVault } from "../model";
-import { AREAS, S, act, closeDialog, errorText, form, render, toast } from "../state";
-import { purgeExpired } from "./docs";
+import type { VaultWarning } from "../backend";
+import { AREAS, S, act, closeDialog, errorText, form, openDialog, render, toast } from "../state";
+import { offerUnlisted, purgeExpired } from "./docs";
 
 let useCode = false;
 
@@ -25,13 +26,27 @@ export function vGate(area: AreaId): string {
 
 export async function loadVault() {
   S.vault = normalizeVault(JSON.parse((await S.backend.vaultLoad()) || "{}"));
+  S.backend.vaultTouch(S.data.settings.autoLock);
   await purgeExpired();
 }
 
 export async function lockVault() {
   await S.backend.vaultLock();
+  vaultLocked();
+}
+
+/** Forget what the open vault showed (also when the desktop app locked it by itself). */
+export function vaultLocked() {
   S.vault = null;
+  S.unlockedWithCode = false;
   closeDialog();
+}
+
+/** The vault looks older than last time, or its parts do not belong together. */
+function showVaultWarning(w: VaultWarning) {
+  openDialog(`<div class="dh"><h2 id="dlg-title">Bitte prüfen Sie Ihren Tresor</h2></div>
+    <div class="db"><p>${errorText(w)}</p></div>
+    <div class="df"><button class="btn pri" style="--accent:var(--ink)" data-act="close" autofocus>Verstanden</button></div>`);
 }
 
 act("toggle-code", () => {
@@ -53,13 +68,16 @@ form("unlock", async (v, f) => {
   const btn = f.querySelector("button.pri") as HTMLButtonElement;
   btn.disabled = true;
   try {
-    if (useCode) await S.backend.vaultUnlockCode(v.secret);
-    else await S.backend.vaultUnlock(v.secret);
+    const warning = useCode ? await S.backend.vaultUnlockCode(v.secret) : await S.backend.vaultUnlock(v.secret);
     await loadVault();
     const viaCode = useCode;
+    S.unlockedWithCode = viaCode;
     useCode = false;
     render();
     if (viaCode) toast("Geöffnet. Legen Sie in den Einstellungen ein neues Master-Passwort fest.");
+    if (warning) showVaultWarning(warning);
+    // Not on top of a warning: then the next unlock asks.
+    else await offerUnlisted();
   } catch (e) {
     btn.disabled = false;
     err.textContent = useCode && e === "wrong_secret" ? "Dieser Code stimmt nicht. Bitte prüfen Sie jede Stelle." : errorText(e);

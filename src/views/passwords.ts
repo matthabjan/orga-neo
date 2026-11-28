@@ -1,8 +1,8 @@
 // Passwörter (inside the vault).
 
 import { ic } from "../icons";
-import { Pw, newId, passphrase } from "../model";
-import { S, act, closeDialog, confirmDialog, esc, form, go, openDialog, render, saveVault, toast } from "../state";
+import { Pw, newId, putBack, strongPassword } from "../model";
+import { S, act, closeDialog, confirmDialog, esc, form, go, openDialog, render, saveVault, toast, undoToast, toastError } from "../state";
 
 const row = (p: Pw) =>
   `<li><button class="row" data-act="open-pw" data-id="${esc(p.id)}"><span class="av">${esc((p.name[0] ?? "?").toUpperCase())}</span><span><span class="t">${esc(p.name)}</span><br><span class="m">${esc(p.user) || "&nbsp;"}</span></span><span class="end">${esc(p.site)}</span></button></li>`;
@@ -60,8 +60,6 @@ function editPw(p: Pw, isNew: boolean) {
   <div class="df"><button type="button" class="btn ghost" data-act="close">Abbrechen</button><button class="btn pri" style="--accent:var(--green)">Speichern</button></div></form>`);
 }
 
-let clipTimer: number | undefined;
-
 act("open-pw", (el) => {
   const p = S.vault?.passwords.find((x) => x.id === el.dataset.id);
   if (!p) return;
@@ -74,7 +72,7 @@ act("edit-pw", (el) => {
   if (p) editPw(p, false);
 });
 act("gen-pw", () => {
-  (document.getElementById("p-pw") as HTMLInputElement).value = passphrase();
+  (document.getElementById("p-pw") as HTMLInputElement).value = strongPassword();
 });
 act("reveal-pw", (el) => {
   const v = document.getElementById("pwv")!;
@@ -86,28 +84,33 @@ act("reveal-pw", (el) => {
 act("copy", async (el) => {
   const text = el.dataset.text ?? "";
   try {
-    await navigator.clipboard.writeText(text);
+    // a password is removed again after a minute and kept out of the clipboard history
+    if (el.dataset.secret) await S.backend.copySecret(text);
+    else await navigator.clipboard.writeText(text);
   } catch {
-    return toast("Kopieren hat nicht geklappt. Bitte markieren und Strg+C drücken.");
+    return toastError("clipboard_failed");
   }
-  if (el.dataset.secret) {
-    // do not leave a password in the clipboard for long
-    clearTimeout(clipTimer);
-    clipTimer = window.setTimeout(() => void navigator.clipboard.writeText("").catch(() => {}), 60_000);
-    toast("Kopiert. Mit Strg+V einfügen. Nach 1 Minute wird es wieder gelöscht.");
-  } else toast("Kopiert. Mit Strg+V einfügen.");
+  toast(el.dataset.secret ? "Kopiert. Mit Strg+V einfügen. Nach 1 Minute wird es wieder gelöscht." : "Kopiert. Mit Strg+V einfügen.");
 });
 act("delete-pw", async (el) => {
   const p = S.vault?.passwords.find((x) => x.id === el.dataset.id);
   if (!p || !(await confirmDialog(`„${p.name}“ löschen?`, "Der Eintrag und das Passwort werden endgültig gelöscht."))) return;
+  const at = S.vault!.passwords.indexOf(p);
   S.vault!.passwords = S.vault!.passwords.filter((x) => x.id !== p.id);
   await saveVault();
   closeDialog();
   render();
-  toast("Eintrag gelöscht.");
+  undoToast("Eintrag gelöscht.", async () => {
+    // Locked meanwhile: the entry went with the closed vault's memory.
+    if (!S.vault) return toast("Der Tresor wurde inzwischen geschlossen. Der Eintrag lässt sich nicht mehr zurückholen.", { error: true });
+    S.vault.passwords = putBack(S.vault.passwords, p, at);
+    await saveVault();
+    render();
+    toast("Eintrag zurückgeholt.");
+  });
 });
 
-form("pw", async (v) => {
+form("pw", async (v, f) => {
   const err = document.getElementById("form-err")!;
   if (!v.name.trim()) return void (err.textContent = "Bitte tragen Sie ein, wofür das Passwort ist.");
   if (!v.pw) return void (err.textContent = "Bitte tragen Sie das Passwort ein oder klicken Sie auf „Vorschlag“.");
@@ -116,6 +119,9 @@ form("pw", async (v) => {
   const i = list.findIndex((x) => x.id === p.id);
   if (i >= 0) list[i] = p;
   else list.push(p);
+  // If the save fails the dialog stays open with the entry already in memory:
+  // a second "Speichern" must update it, not add it twice.
+  f.querySelector<HTMLInputElement>("[name=id]")!.value = p.id;
   await saveVault();
   closeDialog();
   render();

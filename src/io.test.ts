@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseCsv, parseIcs, parsePasswordCsv, parseVcf, toIcs, toPasswordCsv, toVcf } from "./io";
-import { Contact, Ev, addDays, dueReminders, emptyOpen, normalizeOpen, occurrences, parseYmd, ymd } from "./model";
+import { Contact, Ev, addDays, dueReminders, emptyOpen, normalizeOpen, occurrences, parseYmd, strongPassword, ymd } from "./model";
 
 const ev = (o: Partial<Ev>): Ev => ({ id: "e", title: "T", date: "2026-11-17", time: "", place: "", note: "", rep: "", rem: -1, cat: "other", ...o });
 const person = (o: Partial<Contact>): Contact => ({ id: "c", name: "Lukas Weber", rel: "", mobile: "", phone: "", street: "", city: "", mail: "", bday: "", note: "", ...o });
@@ -62,6 +62,21 @@ describe("password CSV", () => {
   });
 });
 
+describe("password generator", () => {
+  it("makes 16 unambiguous characters in groups of four, with upper, lower case and a digit", () => {
+    const seen = new Set<string>();
+    for (let i = 0; i < 200; i++) {
+      const pw = strongPassword();
+      expect(pw).toMatch(/^[A-HJ-NP-Za-km-np-z2-9]{4}(-[A-HJ-NP-Za-km-np-z2-9]{4}){3}$/);
+      expect(pw).toMatch(/[A-Z]/);
+      expect(pw).toMatch(/[a-z]/);
+      expect(pw).toMatch(/\d/);
+      seen.add(pw);
+    }
+    expect(seen.size).toBe(200);
+  });
+});
+
 describe("appointments", () => {
   const range = (from: string, to: string, events: Ev[], contacts: Contact[] = []) =>
     occurrences(events, contacts, parseYmd(from), parseYmd(to)).map((o) => ymd(o.date));
@@ -102,5 +117,12 @@ describe("settings", () => {
   });
   it("keeps the automatic update check off once it was switched off", () => {
     expect(normalizeOpen({ settings: { autoUpdate: false } }).settings.autoUpdate).toBe(false);
+  });
+
+  it("turns the dropped \"Sehr groß\" text size into \"Groß\"", () => {
+    expect(normalizeOpen({ settings: { textSize: "xl" } }).settings.textSize).toBe("l");
+    expect(normalizeOpen({ settings: { textSize: "l" } }).settings.textSize).toBe("l");
+    expect(normalizeOpen({ settings: { textSize: "s" } }).settings.textSize).toBe("s");
+    expect(normalizeOpen({ settings: {} }).settings.textSize).toBe("m");
   });
 });

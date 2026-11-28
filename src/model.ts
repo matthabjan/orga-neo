@@ -3,7 +3,7 @@
 export type Repeat = "" | "weekly" | "monthly" | "yearly";
 export type AreaId = "cal" | "addr" | "notes" | "docs" | "pw";
 export type Scheme = "bunt" | "ruhig" | "kontrast";
-export type TextSize = "m" | "l" | "xl";
+export type TextSize = "s" | "m" | "l";
 
 export interface Category {
   id: string;
@@ -25,6 +25,14 @@ export interface Ev {
   /** Minutes before the start to remind; -1 for no reminder. */
   rem: number;
   cat: string;
+  /**
+   * yyyy-mm-dd of the last day a repeating appointment can fall on. Absent:
+   * it repeats without end, as before this field existed. Version 0.4.0
+   * keeps it, ignores it, and drops it when the appointment is edited there.
+   */
+  until?: string;
+  /** yyyy-mm-dd of single repetitions that were deleted. Absent: none. Same for 0.4.0 as `until`. */
+  skip?: string[];
 }
 
 export interface Contact {
@@ -92,6 +100,13 @@ export interface Settings {
   lastBackup: string;
   /** Look for a new version on GitHub shortly after the start. */
   autoUpdate: boolean;
+  /**
+   * True from the moment new emergency codes exist until the user confirms
+   * having printed them. Absent in data from versions before this field, and
+   * absent means "nothing pending": existing users are not asked.
+   * Older versions keep the field when they save, and ignore it.
+   */
+  codesPending?: boolean;
 }
 
 export interface OpenData {
@@ -131,9 +146,9 @@ export const CAT_COLORS: Record<string, { name: string; c: string; t: string; in
 
 export const BDAY_CAT = "bday";
 
-export const DEFAULT_FOLDERS = ["Ausweise", "Gesundheit", "Versicherungen", "Bank & Rente", "Haus & Wohnen", "Sonstiges"];
+const DEFAULT_FOLDERS = ["Ausweise", "Gesundheit", "Versicherungen", "Bank & Rente", "Haus & Wohnen", "Sonstiges"];
 
-export const defaultFolders = (): DocFolder[] =>
+const defaultFolders = (): DocFolder[] =>
   DEFAULT_FOLDERS.map((name, i) => ({ id: "f" + (i + 1), name, parent: "" }));
 
 /** "Versicherungen › Kfz" */
@@ -159,7 +174,7 @@ export const daysSinceBackup = (s: Settings, now: Date) =>
 
 export const ALL_AREAS: AreaId[] = ["cal", "addr", "notes", "docs", "pw"];
 
-export function defaultSettings(): Settings {
+function defaultSettings(): Settings {
   return {
     appName: "Orga-Neo",
     tagline: "Der Organizer von heute.",
@@ -202,6 +217,10 @@ export function normalizeOpen(raw: unknown): OpenData {
   if (!settings.categories.some((c) => c.id === BDAY_CAT))
     settings.categories.push({ id: BDAY_CAT, name: "Geburtstage", color: "petrol" });
   settings.tiles = (settings.tiles ?? []).filter((t) => ALL_AREAS.includes(t));
+  // "Sehr groß" (xl) was dropped; it becomes "Groß".
+  const size: string = settings.textSize;
+  if (size === "xl") settings.textSize = "l";
+  else if (size !== "s" && size !== "m" && size !== "l") settings.textSize = "m";
   const fallbackCat = settings.categories.find((c) => c.id !== BDAY_CAT)?.id ?? BDAY_CAT;
   return {
     version: 1,
@@ -272,7 +291,7 @@ function clampDay(year: number, month: number, day: number): Date {
   return new Date(year, month, Math.min(day, last));
 }
 
-export function birthdayEvent(c: Contact): Ev {
+function birthdayEvent(c: Contact): Ev {
   return {
     id: "b-" + c.id,
     title: "Geburtstag " + c.name,
@@ -298,8 +317,12 @@ export function occurrences(events: Ev[], contacts: Contact[], from: Date, to: D
   for (const { ev, contact } of all) {
     const start = parseYmd(ev.date);
     if (isNaN(start.getTime())) continue;
+    const until = ev.rep && typeof ev.until === "string" && ev.until ? ev.until : "";
+    const skip = ev.rep && Array.isArray(ev.skip) ? ev.skip : [];
     const push = (d: Date) => {
-      if (d >= from && d <= to && d >= start) out.push({ ev, date: d, contact });
+      if (d < from || d > to || d < start) return;
+      if ((until || skip.length) && ((until && ymd(d) > until) || skip.includes(ymd(d)))) return;
+      out.push({ ev, date: d, contact });
     };
     if (!ev.rep) {
       push(start);
@@ -382,16 +405,39 @@ export function sortName(c: Contact): string {
   return parts.length === 2 ? parts[1] + " " + parts[0] : n;
 }
 
-const WORDS = [
-  "Tanne", "Kompass", "Regen", "Leuchtturm", "Wiese", "Mosel", "Kerze", "Fahrrad", "Zimt", "Anker", "Holunder",
-  "Blitz", "Tafel", "Garten", "Mond", "Kiesel", "Eiche", "Brunnen", "Feder", "Sommer", "Kastanie", "Pfad", "Apfel",
-  "Birke", "Wolke", "Hafen", "Linde", "Nebel", "Quelle", "Segel", "Stern", "Tulpe", "Ufer", "Welle", "Ziegel",
-  "Ahorn", "Bach", "Dach", "Falke", "Giebel", "Hagel", "Insel", "Kranich", "Laterne", "Muschel", "Orgel", "Pinsel",
-];
+/** Letters and digits that cannot be mixed up when read aloud or typed (no I, l, O, o, 0, 1). */
+const PW_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789";
 
-/** A password that is easy to read and type, e.g. `Tanne-Kompass-Regen-47`. */
-export function passphrase(): string {
-  const r = crypto.getRandomValues(new Uint32Array(4));
-  const pick = (i: number) => WORDS[r[i] % WORDS.length];
-  return `${pick(0)}-${pick(1)}-${pick(2)}-${10 + (r[3] % 90)}`;
+/**
+ * A strong password for a website, e.g. `Kx7m-Qp3r-Wd9z-Hb4n`: 16 random characters (about 92 bits)
+ * in groups of four, always with an upper-case letter, a lower-case letter and a digit, as many sites demand.
+ * It is meant to be copied, not remembered.
+ */
+export function strongPassword(): string {
+  const pick = (): string => {
+    // rejection sampling keeps every character equally likely
+    const limit = 256 - (256 % PW_CHARS.length);
+    for (;;) {
+      const [b] = crypto.getRandomValues(new Uint8Array(1));
+      if (b < limit) return PW_CHARS[b % PW_CHARS.length];
+    }
+  };
+  for (;;) {
+    const raw = Array.from({ length: 16 }, pick).join("");
+    if (/[A-Z]/.test(raw) && /[a-z]/.test(raw) && /\d/.test(raw)) return raw.match(/.{4}/g)!.join("-");
+  }
 }
+
+/**
+ * `list` with `item` back at `index` (or at the end, if the list got shorter),
+ * for undoing a delete. Unchanged when an entry with that id is there already.
+ */
+export function putBack<T extends { id: string }>(list: T[], item: T, index: number): T[] {
+  if (list.some((x) => x.id === item.id)) return list;
+  const out = list.slice();
+  out.splice(Math.min(Math.max(index, 0), out.length), 0, item);
+  return out;
+}
+
+/** yyyy-mm-dd strings once each, in order (for Ev.skip). */
+export const uniqueDays = (days: string[]): string[] => [...new Set(days)].sort();
