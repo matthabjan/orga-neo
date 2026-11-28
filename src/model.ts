@@ -3,7 +3,7 @@
 export type Repeat = "" | "weekly" | "monthly" | "yearly";
 export type AreaId = "cal" | "addr" | "notes" | "docs" | "pw";
 export type Scheme = "bunt" | "ruhig" | "kontrast";
-export type TextSize = "m" | "l" | "xl";
+export type TextSize = "s" | "m" | "l";
 
 export interface Category {
   id: string;
@@ -202,6 +202,10 @@ export function normalizeOpen(raw: unknown): OpenData {
   if (!settings.categories.some((c) => c.id === BDAY_CAT))
     settings.categories.push({ id: BDAY_CAT, name: "Geburtstage", color: "petrol" });
   settings.tiles = (settings.tiles ?? []).filter((t) => ALL_AREAS.includes(t));
+  // "Sehr groß" (xl) was dropped; it becomes "Groß".
+  const size: string = settings.textSize;
+  if (size === "xl") settings.textSize = "l";
+  else if (size !== "s" && size !== "m" && size !== "l") settings.textSize = "m";
   const fallbackCat = settings.categories.find((c) => c.id !== BDAY_CAT)?.id ?? BDAY_CAT;
   return {
     version: 1,

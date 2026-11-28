@@ -20,8 +20,8 @@ Taken with the built-in sample data ("Mit Beispieldaten starten").
 
 ## What it does
 
-- **Termine**: month view, categories with colours, repeats, reminders that pop
-  up with a sound and stay until answered
+- **Termine**: month view that fits the window, categories with colours,
+  repeats, reminders that pop up with a sound and stay until answered
 - **Kontakte**: phone numbers, addresses and birthdays; birthdays appear in the
   calendar automatically
 - **Notizen**: a simple notepad; pinned notes show on the start page
@@ -34,8 +34,10 @@ Taken with the built-in sample data ("Mit Beispieldaten starten").
 - **Passwörter**: encrypted, with a generator for strong random passwords;
   a copied password leaves the clipboard after a minute and stays out of the
   Windows clipboard history
-- **Anpassen**: name, greeting, text size, colour scheme (colourful, calm,
-  high contrast), which tiles appear on the start page and in what order
+- **Anpassen**: name, greeting, text size (Kompakt, Normal, Groß), colour
+  scheme (colourful, calm, high contrast), which tiles appear on the start page
+  and in what order. The layout is made for 24 to 27 inch screens: pages stay
+  centred, and a larger text size enlarges the text more than the spacing
 - **Import / export**: `.ics`, `.vcf`, `.csv` (Edge, Chrome, Bitwarden,
   KeePass), `.txt` / `.md`, and readable (unencrypted) copies of all documents
 - **Datensicherung**: a copy of the whole data folder, for example on a USB
@@ -158,25 +160,25 @@ The check at start stays silent whatever happens. When the user asks:
 
 ## Releasing a new version
 
-1. Raise the version in `package.json` (`npm version 0.4.0 --no-git-tag-version`)
+1. Raise the version in `package.json` (`npm version 0.5.0 --no-git-tag-version`)
    and in `src-tauri/Cargo.toml`. `tauri.conf.json` reads it from
-   `package.json`. `npm run release -- v0.4.0` checks that they match the tag.
+   `package.json`. `npm run release -- v0.5.0` checks that they match the tag.
 2. Commit, then tag with a short German note for the release page and push:
 
    ```sh
-   git tag -a v0.4.0 -m "Was ist neu"
+   git tag -a v0.5.0 -m "Was ist neu"
    git push --follow-tags
    ```
 
    Without git on hand, **Releases → Draft a new release** on GitHub works
-   too: type a new tag `v0.4.0` (with the `v`), target `main`, leave the
+   too: type a new tag `v0.5.0` (with the `v`), target `main`, leave the
    release as a normal release (not a pre-release) and publish it. Publishing
    creates the tag and starts the same build; a draft does not. The release
    notes are then GitHub's generated list unless you edit them afterwards.
 
 GitHub Actions builds the installer, signs the update with the
 `TAURI_SIGNING_PRIVATE_KEY` and `TAURI_SIGNING_PRIVATE_KEY_PASSWORD` secrets
-and publishes the release "Orga-Neo v0.4.0" with the tag message as its
+and publishes the release "Orga-Neo v0.5.0" with the tag message as its
 notes. Installed copies pick it up on their next start.
 
 **Keep the private signing key and its password safe.** If either is lost,

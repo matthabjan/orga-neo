@@ -38,7 +38,7 @@ function vBackupCard(): string {
   </section>`;
 }
 
-const SIZES: [TextSize, string][] = [["m", "Normal"], ["l", "Groß"], ["xl", "Sehr groß"]];
+const SIZES: [TextSize, string][] = [["s", "Kompakt"], ["m", "Normal"], ["l", "Groß"]];
 const SCHEMES: [Scheme, string, string][] = [
   ["bunt", "Bunt", "Jeder Bereich hat seine eigene Farbe."],
   ["ruhig", "Ruhig", "Ein gedecktes Grün für alles."],

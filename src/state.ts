@@ -176,7 +176,7 @@ export function dialogClosed() {
 export function confirmDialog(title: string, text: string, yes = "Löschen"): Promise<boolean> {
   return new Promise((resolve) => {
     const d = document.getElementById("confirm") as HTMLDialogElement;
-    d.innerHTML = `<div class="db" style="padding-top:1.6rem"><h2 style="margin:0 0 .5rem;font-size:1.4rem">${esc(title)}</h2><p style="margin:0;color:var(--ink-2)">${esc(text)}</p></div>
+    d.innerHTML = `<div class="db" style="padding-top:1.6rem"><h2 style="margin:0 0 .5rem;font-size:calc(1.4 * var(--t))">${esc(title)}</h2><p style="margin:0;color:var(--ink-2)">${esc(text)}</p></div>
       <div class="df"><button class="btn sec" value="no">Abbrechen</button><button class="btn danger-solid" value="yes">${esc(yes)}</button></div>`;
     d.onclick = (e) => {
       const b = (e.target as HTMLElement).closest("button");

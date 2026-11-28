@@ -118,4 +118,11 @@ describe("settings", () => {
   it("keeps the automatic update check off once it was switched off", () => {
     expect(normalizeOpen({ settings: { autoUpdate: false } }).settings.autoUpdate).toBe(false);
   });
+
+  it("turns the dropped \"Sehr groß\" text size into \"Groß\"", () => {
+    expect(normalizeOpen({ settings: { textSize: "xl" } }).settings.textSize).toBe("l");
+    expect(normalizeOpen({ settings: { textSize: "l" } }).settings.textSize).toBe("l");
+    expect(normalizeOpen({ settings: { textSize: "s" } }).settings.textSize).toBe("s");
+    expect(normalizeOpen({ settings: {} }).settings.textSize).toBe("m");
+  });
 });
