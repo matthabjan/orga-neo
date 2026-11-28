@@ -309,16 +309,7 @@ fn check_stamp(app: &AppHandle, store: &Store) -> Option<String> {
     let st = store.stamp_info()?;
     let config = read_config(app);
     let seen = config.seen.get(&store.dir().display().to_string());
-    let warning = if !st.intact {
-        Some("vault_mixed")
-    } else {
-        match seen {
-            Some(seen) if st.stamped && seen.vault == st.vault_id && st.generation < seen.generation => Some("vault_older"),
-            // stamped before, unstamped now: an older copy, or rewritten by an older version
-            Some(_) if !st.stamped => Some("vault_older"),
-            _ => None,
-        }
-    };
+    let warning = orga_core::stamp_warning(&st, seen.map(|s| (s.vault.as_str(), s.generation)));
     if let Some(w) = warning {
         log::warn!("vault check at unlock: {w}");
     }
@@ -765,15 +756,12 @@ fn data_dir_apply(app: AppHandle, state: State<AppState>, dirs: State<DataDirs>,
         config.data_dir = Some(target.clone());
         write_config(&app, &config)
     };
-    match mode.as_str() {
-        "move" => store.move_to(&target, remember).map_err(e)?,
-        "use" if Store::has_data(&target) => {
-            store.check_new_dir(&target).map_err(e)?;
-            remember().map_err(io)?;
-            *store = Store::new(target.clone());
-        }
+    let take_data = match mode.as_str() {
+        "move" => true,
+        "use" => false,
         _ => return Err("io: Ungültige Auswahl.".into()),
-    }
+    };
+    store.switch_dir(&target, take_data, remember).map_err(e)?;
     *dirs.source.lock().unwrap() = DirSource::Chosen;
     log::info!("data folder changed ({mode}), now {}: {old} -> {}", DirSource::Chosen.label(), log_path(&app, &target));
     Ok(())

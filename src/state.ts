@@ -182,6 +182,7 @@ export function errorText(err: unknown): string {
       "Der Tresor ist älter als beim letzten Öffnen auf diesem Computer. Haben Sie eine Sicherung zurückgespielt, ist das in Ordnung. Sonst prüfen Sie bitte, ob Ihre Passwörter und Dokumente vollständig sind.",
     vault_mixed:
       "Ein Teil des Tresors passt nicht zum Rest. Möglicherweise wurde eine Datei durch eine ältere ersetzt. Bitte prüfen Sie, ob Ihre Passwörter und Dokumente vollständig sind.",
+    no_data: "In diesem Ordner liegen keine Orga-Neo-Daten.",
     no_backup: "In diesem Ordner liegt keine Orga-Neo-Sicherung. Wählen Sie den Ordner, der beim Sichern angelegt wurde, zum Beispiel „Orga-Neo-Sicherung 2026-05-01“.",
     backup_is_current: "Das ist Ihr aktueller Datenordner und keine Sicherung.",
     save_failed: "Speichern hat nicht geklappt. Ihre Änderung ist noch nicht gesichert. Bitte versuchen Sie es noch einmal.",

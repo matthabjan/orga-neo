@@ -86,6 +86,9 @@ pub enum Error {
     InsideCurrent,
     #[error("target_has_data")]
     TargetHasData,
+    /// The folder picked to open holds no Orga-Neo data.
+    #[error("no_data")]
+    NoData,
     /// The folder picked for a restore holds no Orga-Neo backup.
     #[error("no_backup")]
     NoBackup,
@@ -380,6 +383,25 @@ impl Store {
             let _ = fs::remove_dir_all(target);
             return Err(err.into());
         }
+        Ok(())
+    }
+
+    /// Switch to another data folder ("Speicherort ändern"). With
+    /// `take_data` the data moves along (`move_to`; the vault stays as it
+    /// was); otherwise the data already in `target` is opened and the vault
+    /// locks. `commit` saves the new location; nothing is final before it
+    /// succeeds.
+    pub fn switch_dir(&mut self, target: &Path, take_data: bool, commit: impl FnOnce() -> std::io::Result<()>) -> Result<()> {
+        if take_data {
+            return self.move_to(target, commit);
+        }
+        self.check_new_dir(target)?;
+        if !Store::has_data(target) {
+            return Err(Error::NoData);
+        }
+        commit()?;
+        self.lock();
+        self.dir = target.to_path_buf();
         Ok(())
     }
 
@@ -1386,6 +1408,22 @@ pub fn path_for_log(path: &Path, home: Option<&Path>) -> String {
     path.display().to_string()
 }
 
+/// The warning an unlock gives about the vault's stamp: "vault_mixed" when
+/// its parts do not belong together, "vault_older" when it is older than
+/// the one this computer last saw for the folder (`seen`: vault id and
+/// write counter), else None.
+pub fn stamp_warning(st: &StampInfo, seen: Option<(&str, u64)>) -> Option<&'static str> {
+    if !st.intact {
+        return Some("vault_mixed");
+    }
+    match seen {
+        Some((vault, generation)) if st.stamped && vault == st.vault_id && st.generation < generation => Some("vault_older"),
+        // stamped before, unstamped now: an older copy, or rewritten by an older version
+        Some(_) if !st.stamped => Some("vault_older"),
+        _ => None,
+    }
+}
+
 /// Seconds since 1970 (0 for a clock before that).
 fn unix_secs(t: std::time::SystemTime) -> u64 {
     t.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
@@ -2313,6 +2351,69 @@ mod tests {
         let names: Vec<_> = fs::read_dir(tmp.path()).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
         assert!(!names.iter().any(|n| n.starts_with("vor-wiederherstellung")), "{names:?}");
         fs::set_permissions(&locked, fs::Permissions::from_mode(0o600)).unwrap();
+    }
+
+    #[test]
+    fn the_stamp_check_warns_only_about_older_or_mixed_vaults() {
+        let st = |generation, stamped, intact| StampInfo { vault_id: "v1".into(), generation, stamped, intact };
+        // first unlock on this computer, or the same or a newer write
+        assert_eq!(stamp_warning(&st(5, true, true), None), None);
+        assert_eq!(stamp_warning(&st(5, true, true), Some(("v1", 5))), None);
+        assert_eq!(stamp_warning(&st(6, true, true), Some(("v1", 5))), None);
+        // an older copy of the same vault
+        assert_eq!(stamp_warning(&st(4, true, true), Some(("v1", 5))), Some("vault_older"));
+        // another vault in this folder: nothing to compare with
+        assert_eq!(stamp_warning(&st(1, true, true), Some(("v2", 9))), None);
+        // stamped before, now without a stamp (older copy, or written by an old version)
+        assert_eq!(stamp_warning(&st(0, false, true), Some(("v1", 5))), Some("vault_older"));
+        assert_eq!(stamp_warning(&st(0, false, true), None), None);
+        // parts that do not belong together win over everything
+        assert_eq!(stamp_warning(&st(9, true, false), Some(("v1", 5))), Some("vault_mixed"));
+    }
+
+    #[test]
+    fn switching_to_a_folder_with_data_opens_it_locked() {
+        let (a, b) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let mut other = store(b.path());
+        other.create_vault(PW).unwrap();
+        other.write_open(r#"{"events":[],"notes":[{"id":"b"}]}"#).unwrap();
+        let mut s = store(a.path());
+        s.create_vault(PW).unwrap();
+        s.write_open(r#"{"events":[]}"#).unwrap();
+
+        // the save of the new location fails: nothing changes
+        let r = s.switch_dir(b.path(), false, || Err(std::io::Error::other("voll")));
+        assert!(r.is_err());
+        assert_eq!(s.dir(), a.path());
+        assert!(s.is_unlocked());
+
+        let mut saved = false;
+        s.switch_dir(b.path(), false, || {
+            saved = true;
+            Ok(())
+        })
+        .unwrap();
+        assert!(saved);
+        assert_eq!(s.dir(), b.path());
+        assert!(!s.is_unlocked(), "the other folder's vault opens with its own password");
+        assert!(s.read_open().unwrap().contains("\"b\""));
+        // the first folder is untouched
+        assert!(a.path().join("vault.json").exists() && a.path().join("open.json").exists());
+    }
+
+    #[test]
+    fn switching_is_refused_for_this_folder_or_one_without_data() {
+        let (a, empty) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+        let mut s = store(a.path());
+        s.create_vault(PW).unwrap();
+        assert!(matches!(s.switch_dir(a.path(), false, || Ok(())), Err(Error::SameFolder)));
+        assert!(matches!(s.switch_dir(&a.path().join("sub"), false, || Ok(())), Err(Error::InsideCurrent)));
+        assert!(matches!(s.switch_dir(empty.path(), false, || Ok(())), Err(Error::NoData)));
+        assert_eq!(s.dir(), a.path());
+        // taking the data along goes through move_to
+        s.switch_dir(empty.path(), true, || Ok(())).unwrap();
+        assert_eq!(s.dir(), empty.path());
+        assert!(empty.path().join("vault.json").exists());
     }
 
     #[test]

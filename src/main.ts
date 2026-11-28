@@ -2,8 +2,7 @@ import "./base.css";
 import "./styles.css";
 
 import { createBackend } from "./backend";
-import { normalizeOpen } from "./model";
-import { AREAS, S, act, actions, applySettings, closeDialog, dialogClosed, errorText, flushOpen, forms, render, setRender, toast, toastError } from "./state";
+import { AREAS, S, act, actions, applySettings, closeDialog, dialogClosed, flushOpen, forms, render, setRender, toast, toastError } from "./state";
 import { vCal } from "./views/cal";
 import { vContacts } from "./views/contacts";
 import { registerDocs, vDocs } from "./views/docs";
@@ -12,6 +11,7 @@ import { noteInput, vNotes } from "./views/notes";
 import { vPasswords } from "./views/passwords";
 import { checkReminders, initReminders } from "./views/reminders";
 import { settingInput, vSettings } from "./views/settings";
+import { startState } from "./boot";
 import { FocusMark, autofocusTag, markFocus, restoreFocus } from "./focus";
 import { showReloadNote, vLoadFailed, vMissing } from "./views/datadir";
 import { vSetup } from "./views/setup";
@@ -151,32 +151,15 @@ async function boot() {
   // Unexpected errors go to the log file, for help from a distance.
   window.addEventListener("error", (ev) => S.backend.logError(`UI error: ${ev.message} (${ev.filename}:${ev.lineno})`));
   window.addEventListener("unhandledrejection", (ev) => S.backend.logError(`Unhandled: ${ev.reason}`));
-  if (status.dataDirMissing) {
-    // Never fall through to the setup: that would start a second, empty vault.
-    S.view = "missing";
-    return render();
-  }
-  S.appVersion = await S.backend.appVersion().catch(() => "");
-  let loadFailed = false;
-  try {
-    S.data = normalizeOpen(JSON.parse((await S.backend.loadOpen()) || "null"));
-  } catch (e) {
-    loadFailed = true;
-    // Only the kind of failure is logged, never the file's content.
-    S.backend.logError(`open.json could not be read: ${e instanceof SyntaxError ? "not valid JSON" : e instanceof Error ? e.name : errorText(e)}`);
-  }
-  // A vault left open by a reload is closed again: the UI starts locked.
-  if (status.unlocked) await S.backend.vaultLock();
-  if (loadFailed) {
-    // Never carry on with the empty stand-in: the next save would overwrite the
-    // file, and the daily copies of the good data run out after two weeks.
-    S.view = "loadfail";
-    applySettings();
-    return render();
-  }
-  S.view = status.initialized ? "home" : "setup";
+  if (!status.dataDirMissing) S.appVersion = await S.backend.appVersion().catch(() => "");
+  const start = await startState(S.backend, status);
+  if (start.data) S.data = start.data;
+  S.view = start.view;
+  if (start.view === "missing") return render();
   applySettings();
   render();
+  // Nothing more runs while the data cannot be read: no saves, no handlers.
+  if (start.view === "loadfail") return;
   showReloadNote();
   // A change made just before closing is still in the 250 ms wait: write it now.
   S.backend.onCloseRequested(() => flushOpen());
