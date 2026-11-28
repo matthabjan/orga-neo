@@ -23,13 +23,19 @@ under **Einstellungen › Daten › Speicherort ändern**.
 - **Datensicherung** copies the whole data folder to a folder you choose, for
   example on a USB stick. The copy is protected like the original: passwords and
   documents stay **encrypted**; appointments, contacts and notes do not.
+- **Sicherung zurückholen** keeps the data it replaces in a folder
+  `vor-wiederherstellung-…` inside your data folder, and an unreadable
+  appointments file is kept in its `backups` folder (`damaged-open-….json`).
+  Both are protected like the original and are never deleted by the program;
+  you can delete them yourself once you no longer need them.
 - A small file `settings.json` in `%APPDATA%\io.github.matthabjan.organeo`
   remembers a data folder you chose and, for each data folder, a random vault
   number and how often the vault was saved, so the program can warn you if an
   older copy takes its place. It contains nothing of your entries.
 - The program also keeps a log file for troubleshooting in
   `%LOCALAPPDATA%\io.github.matthabjan.organeo\logs`. It contains technical
-  messages, not your entries, and it never leaves your computer.
+  messages, not your entries or file names; folders are written without your
+  Windows user name. It never leaves your computer.
 
 Orga-Neo never sends any of this to the developer or anyone else.
 
@@ -95,7 +101,11 @@ Programm noch geöffnet hat, wird beim nächsten dieser Anlässe gelöscht.
 **Datensicherung:** Sie kopiert den ganzen Datenordner in einen Ordner Ihrer Wahl,
 zum Beispiel auf einen USB-Stick. Die Kopie ist geschützt wie das Original:
 Passwörter und Dokumente bleiben **verschlüsselt**, Termine, Kontakte und Notizen
-nicht.
+nicht. „Sicherung zurückholen“ bewahrt den Stand, den es ersetzt, in einem Ordner
+„vor-wiederherstellung-…“ in Ihrem Datenordner auf, und eine unlesbare Datei mit
+Terminen bleibt im Ordner „backups“ (`damaged-open-….json`). Beide sind geschützt
+wie das Original; das Programm löscht sie nie, Sie können sie selbst löschen,
+wenn Sie sie nicht mehr brauchen.
 
 **Weitere Dateien:** Die kleine Datei `settings.json` unter
 `%APPDATA%\io.github.matthabjan.organeo` merkt sich einen gewählten Datenordner
@@ -104,7 +114,8 @@ gespeichert wurde, damit das Programm warnen kann, wenn eine ältere Kopie an
 seine Stelle tritt. Von Ihren Einträgen enthält sie nichts.
 Eine Protokolldatei für die Fehlersuche liegt unter
 `%LOCALAPPDATA%\io.github.matthabjan.organeo\logs`; sie enthält technische
-Meldungen, nicht Ihre Einträge.
+Meldungen, nicht Ihre Einträge und keine Dateinamen. Ordner stehen darin ohne
+Ihren Windows-Benutzernamen.
 
 **Suche nach Updates:** Orga-Neo fragt kurz nach dem Start und wenn Sie auf „Nach
 Updates suchen“ klicken bei **GitHub** nach einer neuen Version. Dabei sieht
