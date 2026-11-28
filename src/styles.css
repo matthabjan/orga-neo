@@ -220,3 +220,6 @@ table.xls { border-collapse: collapse; font-size:calc(.95 * var(--t)); }
 .xls th { background: #F3F6F6; color: var(--ink-2); font-weight: 600; }
 .xls thead th { position: sticky; top: 0; z-index: 1; }
 .xls tbody th { position: sticky; left: 0; text-align: right; }
+
+/* "Wiederholen bis" only while the appointment repeats */
+form:has(select[name="rep"] option[value=""]:checked) .until-field { display: none; }

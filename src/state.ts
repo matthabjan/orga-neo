@@ -241,20 +241,29 @@ export function dialogClosed() {
   dlg().innerHTML = "";
 }
 
-/** Ask before deleting. Resolves true when the user confirms. */
-export function confirmDialog(title: string, text: string, yes = "Löschen"): Promise<boolean> {
+/**
+ * Ask with several answers, e.g. "Nur diesen Termin" / "Alle Wiederholungen".
+ * Resolves the value of the chosen button, or "" when cancelled.
+ */
+export function choiceDialog(title: string, text: string, choices: { value: string; label: string; danger?: boolean }[]): Promise<string> {
   return new Promise((resolve) => {
     const d = document.getElementById("confirm") as HTMLDialogElement;
+    const buttons = choices.map((c) => `<button class="btn ${c.danger ? "danger-solid" : "sec"}" value="${esc(c.value)}">${esc(c.label)}</button>`).join("");
     d.innerHTML = `<div class="db" style="padding-top:1.6rem"><h2 style="margin:0 0 .5rem;font-size:calc(1.4 * var(--t))">${esc(title)}</h2><p style="margin:0;color:var(--ink-2)">${esc(text)}</p></div>
-      <div class="df"><button class="btn sec" value="no">Abbrechen</button><button class="btn danger-solid" value="yes">${esc(yes)}</button></div>`;
+      <div class="df"><button class="btn sec" value="">Abbrechen</button>${buttons}</div>`;
     d.onclick = (e) => {
       const b = (e.target as HTMLElement).closest("button");
       if (b) d.close(b.value);
     };
-    d.onclose = () => resolve(d.returnValue === "yes");
-    d.returnValue = "no";
+    d.onclose = () => resolve(d.returnValue);
+    d.returnValue = "";
     d.showModal();
   });
+}
+
+/** Ask before deleting. Resolves true when the user confirms. */
+export function confirmDialog(title: string, text: string, yes = "Löschen"): Promise<boolean> {
+  return choiceDialog(title, text, [{ value: "yes", label: yes, danger: true }]).then((v) => v === "yes");
 }
 
 export interface ToastOptions {

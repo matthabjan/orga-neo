@@ -96,7 +96,12 @@ export function toIcs(events: Ev[]): string {
     lines.push(`SUMMARY:${escapeText(e.title)}`);
     if (e.place) lines.push(`LOCATION:${escapeText(e.place)}`);
     if (e.note) lines.push(`DESCRIPTION:${escapeText(e.note)}`);
-    if (e.rep) lines.push(`RRULE:FREQ=${e.rep.toUpperCase()}`);
+    if (e.rep) {
+      // UNTIL and EXDATE take the same form as DTSTART: a date, or a local time
+      const at = (day: string, time: string) => day.replace(/-/g, "") + (e.time ? `T${time}` : "");
+      lines.push(`RRULE:FREQ=${e.rep.toUpperCase()}${e.until ? `;UNTIL=${at(e.until, "235959")}` : ""}`);
+      if (e.skip?.length) lines.push(`EXDATE${e.time ? "" : ";VALUE=DATE"}:${e.skip.map((s) => at(s, e.time.replace(":", "") + "00")).join(",")}`);
+    }
     if (e.rem >= 0) lines.push("BEGIN:VALARM", "ACTION:DISPLAY", `DESCRIPTION:${escapeText(e.title)}`, `TRIGGER:-PT${e.rem}M`, "END:VALARM");
     lines.push("END:VEVENT");
   }

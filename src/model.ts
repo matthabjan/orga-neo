@@ -25,6 +25,14 @@ export interface Ev {
   /** Minutes before the start to remind; -1 for no reminder. */
   rem: number;
   cat: string;
+  /**
+   * yyyy-mm-dd of the last day a repeating appointment can fall on. Absent:
+   * it repeats without end, as before this field existed. Version 0.4.0
+   * keeps it, ignores it, and drops it when the appointment is edited there.
+   */
+  until?: string;
+  /** yyyy-mm-dd of single repetitions that were deleted. Absent: none. Same for 0.4.0 as `until`. */
+  skip?: string[];
 }
 
 export interface Contact {
@@ -309,8 +317,12 @@ export function occurrences(events: Ev[], contacts: Contact[], from: Date, to: D
   for (const { ev, contact } of all) {
     const start = parseYmd(ev.date);
     if (isNaN(start.getTime())) continue;
+    const until = ev.rep && typeof ev.until === "string" && ev.until ? ev.until : "";
+    const skip = ev.rep && Array.isArray(ev.skip) ? ev.skip : [];
     const push = (d: Date) => {
-      if (d >= from && d <= to && d >= start) out.push({ ev, date: d, contact });
+      if (d < from || d > to || d < start) return;
+      if ((until || skip.length) && ((until && ymd(d) > until) || skip.includes(ymd(d)))) return;
+      out.push({ ev, date: d, contact });
     };
     if (!ev.rep) {
       push(start);

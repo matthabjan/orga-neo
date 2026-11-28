@@ -2,12 +2,13 @@
 
 import { ic } from "../icons";
 import { BDAY_CAT, CAT_COLORS, Ev, Repeat, addDays, ageOn, fmt, newId, occurrences, parseYmd, relDay, startOfDay, ymd } from "../model";
-import { S, act, closeDialog, confirmDialog, esc, form, go, openDialog, render, saveOpen, toast, offerUndo } from "../state";
+import { S, act, choiceDialog, closeDialog, confirmDialog, esc, form, go, openDialog, render, saveOpen, toast, offerUndo, undoToast } from "../state";
 
 const WD = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
 const REPEATS: [Repeat, string][] = [["", "Nie"], ["weekly", "Jede Woche"], ["monthly", "Jeden Monat"], ["yearly", "Jedes Jahr"]];
 const REMINDERS: [number, string][] = [[-1, "Nicht erinnern"], [0, "Zur Uhrzeit"], [60, "1 Stunde vorher"], [1440, "1 Tag vorher"], [2880, "2 Tage vorher"]];
 const REP_TEXT: Record<string, string> = { weekly: "jede Woche", monthly: "jeden Monat", yearly: "jedes Jahr" };
+const longDate = (day: string) => fmt(parseYmd(day), { day: "numeric", month: "long", year: "numeric" });
 
 export const category = (id: string) => S.data.settings.categories.find((c) => c.id === id);
 
@@ -50,10 +51,10 @@ export function vCal(): string {
         return `<li><button class="dl-b" data-act="open-contact" data-id="${esc(o.contact.id)}"><span class="cattag" style="${catStyle(o.ev.cat, "pill")}">${esc(cat?.name ?? "")}</span>
           <span class="ev-t">${esc(o.contact.name)}</span><span class="ev-m">wird ${ageOn(o.contact, o.date)} Jahre alt</span></button></li>`;
       const e = o.ev;
-      return `<li><button class="dl-b" data-act="edit-event" data-id="${esc(e.id)}"><span class="cattag" style="${catStyle(e.cat, "pill")}">${esc(cat?.name ?? "")}</span>
+      return `<li><button class="dl-b" data-act="edit-event" data-id="${esc(e.id)}" data-day="${ymd(o.date)}"><span class="cattag" style="${catStyle(e.cat, "pill")}">${esc(cat?.name ?? "")}</span>
         <span class="tm">${e.time ? e.time + " Uhr" : "Ganztägig"}</span><span class="ev-t">${esc(e.title)}</span>
         ${e.place ? `<span class="ev-m">${esc(e.place)}</span>` : ""}${e.note ? `<span class="ev-m">${esc(e.note)}</span>` : ""}
-        ${e.rep ? `<span class="rep">${ic("repeat")}Wiederholt sich ${REP_TEXT[e.rep]}</span>` : ""}${e.rem >= 0 ? `<span class="rep">${ic("bell")}Erinnerung: ${REMINDERS.find((r) => r[0] === e.rem)?.[1].toLowerCase() ?? e.rem + " Minuten vorher"}</span>` : ""}</button></li>`;
+        ${e.rep ? `<span class="rep">${ic("repeat")}Wiederholt sich ${REP_TEXT[e.rep]}${e.until ? ` bis ${longDate(e.until)}` : ""}</span>` : ""}${e.rem >= 0 ? `<span class="rep">${ic("bell")}Erinnerung: ${REMINDERS.find((r) => r[0] === e.rem)?.[1].toLowerCase() ?? e.rem + " Minuten vorher"}</span>` : ""}</button></li>`;
     })
     .join("");
 
@@ -81,7 +82,8 @@ export function vCal(): string {
   </div>`;
 }
 
-function eventDialog(e: Ev, isNew: boolean) {
+/** `day`: the repetition the dialog was opened from, for deleting just that one. */
+function eventDialog(e: Ev, isNew: boolean, day = "") {
   const cats = S.data.settings.categories.filter((c) => c.id !== BDAY_CAT);
   const opt = <T,>(list: [T, string][], cur: T) => list.map(([v, l]) => `<option value="${v}" ${v === cur ? "selected" : ""}>${l}</option>`).join("");
   openDialog(`<form data-form="event" novalidate>
@@ -95,11 +97,12 @@ function eventDialog(e: Ev, isNew: boolean) {
     <div class="field"><label for="f-o">Wo? <span class="opt">(freiwillig)</span></label><input class="inp" id="f-o" name="place" placeholder="Adresse oder Ort" value="${esc(e.place)}"></div></div>
     <div class="two"><div class="field"><label for="f-r">Wiederholen</label><select class="inp" id="f-r" name="rep">${opt(REPEATS, e.rep)}</select></div>
     <div class="field"><label for="f-e">Erinnern</label><select class="inp" id="f-e" name="rem">${opt(REMINDERS, e.rem)}</select></div></div>
+    <div class="field until-field"><label for="f-u">Wiederholen bis <span class="opt">(freiwillig)</span></label><input class="inp" id="f-u" name="until" type="date" value="${esc(e.until ?? "")}"><div class="hint">Leer lassen, wenn sich der Termin ohne Ende wiederholt.</div></div>
     <div class="field"><label for="f-n">Notiz <span class="opt">(freiwillig)</span></label><input class="inp" id="f-n" name="note" value="${esc(e.note)}"></div>
     ${isNew ? `<p class="hint-line">${ic("cake")}Einen Geburtstag? <button type="button" class="linkbtn" data-act="new-birthday">Geburtstag eintragen</button></p>` : ""}
     <p class="err" id="form-err" role="alert"></p>
   </div>
-  <div class="df">${isNew ? "" : `<button type="button" class="btn danger left" data-act="delete-event" data-id="${esc(e.id)}">Löschen</button>`}<button type="button" class="btn ghost" data-act="close">Abbrechen</button><button class="btn pri" style="--accent:var(--plum)">Termin speichern</button></div></form>`);
+  <div class="df">${isNew ? "" : `<button type="button" class="btn danger left" data-act="delete-event" data-id="${esc(e.id)}" data-day="${esc(day)}">Löschen</button>`}<button type="button" class="btn ghost" data-act="close">Abbrechen</button><button class="btn pri" style="--accent:var(--plum)">Termin speichern</button></div></form>`);
 }
 
 act("cal-day", (el) => {
@@ -131,13 +134,23 @@ act("new-event", () => {
 });
 act("edit-event", (el) => {
   const e = S.data.events.find((x) => x.id === el.dataset.id);
-  if (e) eventDialog(e, false);
+  if (e) eventDialog(e, false, el.dataset.day ?? "");
 });
 act("delete-event", async (el) => {
   const e = S.data.events.find((x) => x.id === el.dataset.id);
   if (!e) return;
-  const text = e.rep ? "Der Termin wiederholt sich. Alle Wiederholungen werden gelöscht." : "Der Termin wird endgültig gelöscht.";
-  if (!(await confirmDialog(`„${e.title}“ löschen?`, text))) return;
+  const day = el.dataset.day ?? "";
+  if (e.rep && day) {
+    const choice = await choiceDialog(`„${e.title}“ löschen?`, "Der Termin wiederholt sich. Möchten Sie nur diesen einen Termin löschen oder alle Wiederholungen?", [
+      { value: "one", label: `Nur am ${longDate(day)}` },
+      { value: "all", label: "Alle Wiederholungen", danger: true },
+    ]);
+    if (choice === "one") return skipOne(e, day);
+    if (choice !== "all") return;
+  } else {
+    const text = e.rep ? "Der Termin wiederholt sich. Alle Wiederholungen werden gelöscht." : "Der Termin wird endgültig gelöscht.";
+    if (!(await confirmDialog(`„${e.title}“ löschen?`, text))) return;
+  }
   const at = S.data.events.indexOf(e);
   S.data.events = S.data.events.filter((x) => x.id !== e.id);
   saveOpen();
@@ -146,12 +159,33 @@ act("delete-event", async (el) => {
   offerUndo("Termin gelöscht.", () => S.data.events, (l) => (S.data.events = l), e, at);
 });
 
+/** Delete one repetition: it is listed in `skip`. */
+function skipOne(e: Ev, day: string) {
+  e.skip = [...new Set([...(e.skip ?? []), day])].sort();
+  saveOpen();
+  closeDialog();
+  render();
+  undoToast(`Der Termin am ${longDate(day)} wurde gelöscht.`, () => {
+    e.skip = (e.skip ?? []).filter((d) => d !== day);
+    if (!e.skip.length) delete e.skip;
+    saveOpen();
+    render();
+  });
+}
+
 form("event", (v) => {
   const title = v.title.trim();
   const err = document.getElementById("form-err")!;
   if (!title) return void (err.textContent = "Bitte tragen Sie ein, worum es geht.");
   if (!v.date) return void (err.textContent = "Bitte wählen Sie ein Datum.");
-  const e: Ev = { id: v.id || newId(), title, date: v.date, time: v.time, place: v.place.trim(), note: v.note.trim(), rep: v.rep as Repeat, rem: Number(v.rem), cat: v.cat };
+  const rep = v.rep as Repeat;
+  const until = rep ? v.until : "";
+  if (until && until < v.date) return void (err.textContent = "„Wiederholen bis“ liegt vor dem ersten Termin. Bitte prüfen Sie das Datum.");
+  const old = S.data.events.find((x) => x.id === v.id);
+  const e: Ev = { id: v.id || newId(), title, date: v.date, time: v.time, place: v.place.trim(), note: v.note.trim(), rep, rem: Number(v.rem), cat: v.cat };
+  // Only set when used: absent keeps the file as before for 0.4.0.
+  if (until) e.until = until;
+  if (rep && old?.skip?.length) e.skip = old.skip;
   const i = S.data.events.findIndex((x) => x.id === e.id);
   if (i >= 0) {
     S.data.events[i] = e;
