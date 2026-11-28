@@ -2,7 +2,7 @@
 
 import { ic } from "../icons";
 import { Pw, newId, strongPassword } from "../model";
-import { S, act, closeDialog, confirmDialog, errorText, esc, form, go, openDialog, render, saveVault, toast } from "../state";
+import { S, act, closeDialog, confirmDialog, esc, form, go, openDialog, render, saveVault, toast, toastError } from "../state";
 
 const row = (p: Pw) =>
   `<li><button class="row" data-act="open-pw" data-id="${esc(p.id)}"><span class="av">${esc((p.name[0] ?? "?").toUpperCase())}</span><span><span class="t">${esc(p.name)}</span><br><span class="m">${esc(p.user) || "&nbsp;"}</span></span><span class="end">${esc(p.site)}</span></button></li>`;
@@ -88,7 +88,7 @@ act("copy", async (el) => {
     if (el.dataset.secret) await S.backend.copySecret(text);
     else await navigator.clipboard.writeText(text);
   } catch {
-    return toast(errorText("clipboard_failed"));
+    return toastError("clipboard_failed");
   }
   toast(el.dataset.secret ? "Kopiert. Mit Strg+V einfügen. Nach 1 Minute wird es wieder gelöscht." : "Kopiert. Mit Strg+V einfügen.");
 });

@@ -6,7 +6,7 @@ import type { AddedDoc } from "../backend";
 import { ic } from "../icons";
 import { DocFolder, DocMeta, TRASH_DAYS, daysSinceBackup, expiredDocs, fmt, folderPath, newId, parseYmd, purgeDay, ymd } from "../model";
 import type { Sheet } from "../office";
-import { S, act, closeDialog, confirmDialog, errorText, esc, form, go, openDialog, render, saveOpen, saveVault, toast } from "../state";
+import { S, act, closeDialog, confirmDialog, errorText, esc, form, go, openDialog, render, saveOpen, saveVault, toast, toastError } from "../state";
 
 /** Shown by the webview itself. */
 const MIME: Record<string, string> = { pdf: "application/pdf", jpg: "image/jpeg", jpeg: "image/jpeg", png: "image/png", gif: "image/gif", webp: "image/webp", bmp: "image/bmp", txt: "text/plain" };
@@ -276,7 +276,7 @@ act("add-docs", async () => {
   try {
     await registerDocs(await S.backend.pickAndAddDocs());
   } catch (e) {
-    toast(errorText(e));
+    toastError(e);
   }
 });
 act("open-doc", async (el) => {
@@ -296,7 +296,7 @@ act("open-external", async (el) => {
         : "Die Datei wird geöffnet. Änderungen daran werden nicht in Orga-Neo gespeichert. Die lesbare Kopie wird gelöscht, sobald der Tresor schließt.",
     );
   } catch (err) {
-    toast(errorText(err));
+    toastError(err);
   }
 });
 act("export-doc", async (el) => {
@@ -305,7 +305,7 @@ act("export-doc", async (el) => {
   try {
     if (await S.backend.docExport(d.id, fileName(d))) toast("Kopie gespeichert. Diese Kopie ist nicht verschlüsselt.");
   } catch (err) {
-    toast(errorText(err));
+    toastError(err);
   }
 });
 act("delete-doc", async (el) => {

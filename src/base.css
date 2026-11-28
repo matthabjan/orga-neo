@@ -194,6 +194,9 @@ dialog::backdrop{background:rgba(22,34,43,.5)}
 
 .toast{position:fixed;left:50%;bottom:1.6rem;transform:translateX(-50%);background:var(--ink);color:#fff;padding:.9rem 1.4rem;border-radius:14px;font-weight:700;display:flex;gap:1rem;align-items:center;box-shadow:0 10px 30px rgba(0,0,0,.25)}
 .toast button{background:transparent;border:0;color:#F7D27A;font-weight:700;cursor:pointer;padding:.2rem .3rem}
+.toast{max-width:min(46rem,calc(100vw - 2rem))}
+.toast-err{border-left:6px solid #E5484D}
+.toast button{flex:none;font-size:inherit;text-decoration:underline}
 
 
 /* ---------- birthdays, pins ---------- */

@@ -3,7 +3,7 @@ import "./styles.css";
 
 import { createBackend } from "./backend";
 import { normalizeOpen } from "./model";
-import { AREAS, S, act, actions, applySettings, closeDialog, dialogClosed, errorText, forms, render, setRender, toast } from "./state";
+import { AREAS, S, act, actions, applySettings, closeDialog, dialogClosed, errorText, forms, render, setRender, toast, toastError } from "./state";
 import { vCal } from "./views/cal";
 import { vContacts } from "./views/contacts";
 import { registerDocs, vDocs } from "./views/docs";
@@ -56,7 +56,7 @@ document.addEventListener("click", (ev) => {
   const el = (ev.target as HTMLElement).closest<HTMLElement>("[data-act]");
   if (!el || (el as HTMLButtonElement).disabled) return;
   const fn = actions[el.dataset.act!];
-  if (fn) void Promise.resolve(fn(el, ev)).catch((e) => toast(errorText(e)));
+  if (fn) void Promise.resolve(fn(el, ev)).catch((e) => toastError(e));
 });
 
 document.addEventListener("submit", (ev) => {
@@ -66,7 +66,7 @@ document.addEventListener("submit", (ev) => {
   ev.preventDefault();
   const values: Record<string, string> = {};
   new FormData(f).forEach((v, k) => (values[k] = String(v)));
-  void Promise.resolve(fn(values, f)).catch((e) => toast(errorText(e)));
+  void Promise.resolve(fn(values, f)).catch((e) => toastError(e));
 });
 
 document.addEventListener("input", (ev) => {
@@ -149,7 +149,7 @@ async function boot() {
   S.backend.onFileDrop((count) => {
     if (!count) return;
     if (S.view !== "docs" || !S.vault) return toast("Öffnen Sie „Dokumente“, um Dateien abzulegen.");
-    void S.backend.addDroppedDocs().then(registerDocs).catch((e) => toast(errorText(e)));
+    void S.backend.addDroppedDocs().then(registerDocs).catch((e) => toastError(e));
   });
   S.backend.onVaultLocked(() => {
     if (!S.vault) return;

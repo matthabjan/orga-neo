@@ -5,7 +5,7 @@ import { ic } from "../icons";
 import { parseIcs, parsePasswordCsv, parseVcf, noteFromFile, notesToMarkdown, toIcs, toPasswordCsv, toVcf } from "../io";
 import { ALL_AREAS, AreaId, BDAY_CAT, CAT_COLORS, Scheme, Settings, TextSize, daysSinceBackup, fmt, newId, parseYmd, ymd } from "../model";
 import { addSampleOpen, addSampleVault } from "../sample";
-import { AREAS, S, act, appName, applySettings, closeDialog, confirmDialog, errorText, esc, flushOpen, form, go, openDialog, pickTextFiles, render, saveOpen, saveVault, toast } from "../state";
+import { AREAS, S, act, appName, applySettings, closeDialog, confirmDialog, errorText, esc, flushOpen, form, go, openDialog, pickTextFiles, render, saveOpen, saveVault, toast, toastError } from "../state";
 import { exportItems } from "./docs";
 import { vDataDirRow } from "./datadir";
 import { vProgramCard } from "./update";
@@ -393,7 +393,7 @@ act("import", async (el) => {
     }
     render();
   } catch (e) {
-    toast(errorText(e));
+    toastError(e);
   }
 });
 act("export", async (el) => {
@@ -410,7 +410,7 @@ act("export", async (el) => {
     }
     if (ok) toast("Gespeichert.");
   } catch (e) {
-    toast(errorText(e));
+    toastError(e);
   }
 });
 act("export-all-docs", async () => {
@@ -422,7 +422,7 @@ act("export-all-docs", async () => {
     const n = await S.backend.docExportAll(items);
     if (n >= 0) toast(plural(n, "Dokument", "Dokumente") + " als lesbare Kopie gespeichert. Diese Kopien sind nicht verschlüsselt.");
   } catch (e) {
-    toast(errorText(e));
+    toastError(e);
   }
 });
 act("backup-create", async (el) => {
@@ -440,7 +440,7 @@ act("backup-create", async (el) => {
     render();
     toast(`Sicherung angelegt: ${where}`);
   } catch (e) {
-    toast(errorText(e));
+    toastError(e);
   } finally {
     btn.disabled = false;
     btn.innerHTML = label;

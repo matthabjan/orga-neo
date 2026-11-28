@@ -81,7 +81,7 @@ async function guard(p: Promise<void>) {
     await p;
     markSaved(true);
   } catch (err) {
-    toast("Speichern fehlgeschlagen: " + errorText(err));
+    toast("Speichern fehlgeschlagen: " + errorText(err), { error: true });
   }
 }
 
@@ -206,13 +206,71 @@ export function confirmDialog(title: string, text: string, yes = "Löschen"): Pr
   });
 }
 
-let toastTimer: number | undefined;
-export function toast(msg: string) {
-  const a = document.getElementById("toast-area")!;
-  a.innerHTML = `<div class="toast">${esc(msg)}</div>`;
-  clearTimeout(toastTimer);
-  toastTimer = window.setTimeout(() => (a.innerHTML = ""), 3200);
+export interface ToastOptions {
+  /** Stays until the user closes it. */
+  error?: boolean;
+  /** A button in the notice, e.g. "Rückgängig". Clicking it runs `run` and closes the notice. */
+  action?: { label: string; run: () => void };
 }
+
+/** How long a plain notice stays: longer texts need longer to read. */
+export function toastDuration(msg: string, opts: ToastOptions = {}): number | null {
+  if (opts.error) return null;
+  const read = Math.min(12_000, Math.max(3_000, msg.length * 80));
+  // A notice with a button must leave time to reach it.
+  return opts.action ? Math.max(read, 8_000) : read;
+}
+
+let toastTimer: number | undefined;
+let toastEl: HTMLElement | null = null;
+
+/** The notice belongs inside an open modal dialog: outside it is dimmed and cannot be clicked. */
+function toastHost(): HTMLElement {
+  const open = document.querySelectorAll<HTMLDialogElement>("dialog[open]");
+  return open[open.length - 1] ?? document.getElementById("toast-area")!;
+}
+
+export function hideToast() {
+  clearTimeout(toastTimer);
+  toastEl?.remove();
+  toastEl = null;
+}
+
+/** A short notice at the bottom of the window. */
+export function toast(msg: string, opts: ToastOptions = {}) {
+  hideToast();
+  const el = document.createElement("div");
+  el.className = opts.error ? "toast toast-err" : "toast";
+  el.setAttribute("role", opts.error ? "alert" : "status");
+  el.innerHTML = `<span>${esc(msg)}</span>${opts.action ? `<button type="button" data-toast="action">${esc(opts.action.label)}</button>` : ""}${opts.error ? '<button type="button" data-toast="close">Schließen</button>' : ""}`;
+  el.addEventListener("click", (e) => {
+    const b = (e.target as HTMLElement).closest<HTMLElement>("[data-toast]");
+    if (!b) return;
+    e.stopPropagation();
+    hideToast();
+    if (b.dataset.toast === "action") opts.action?.run();
+  });
+  toastHost().append(el);
+  toastEl = el;
+  const ms = toastDuration(msg, opts);
+  if (ms !== null) toastTimer = window.setTimeout(hideToast, ms);
+}
+
+/** Show an error until the user closes it. */
+export function toastError(err: unknown) {
+  toast(errorText(err), { error: true });
+}
+
+// A notice shown inside a dialog moves to the page when that dialog closes,
+// so an error is not hidden with it. Capture: before the dialog empties itself.
+if (typeof document !== "undefined")
+  document.addEventListener(
+    "close",
+    (e) => {
+      if (toastEl && e.target instanceof HTMLDialogElement && e.target.contains(toastEl)) document.getElementById("toast-area")?.append(toastEl);
+    },
+    true,
+  );
 
 export const appName = () => S.data.settings.appName || "Orga-Neo";
 
