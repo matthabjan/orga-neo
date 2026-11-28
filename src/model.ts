@@ -92,6 +92,13 @@ export interface Settings {
   lastBackup: string;
   /** Look for a new version on GitHub shortly after the start. */
   autoUpdate: boolean;
+  /**
+   * True from the moment new emergency codes exist until the user confirms
+   * having printed them. Absent in data from versions before this field, and
+   * absent means "nothing pending": existing users are not asked.
+   * Older versions keep the field when they save, and ignore it.
+   */
+  codesPending?: boolean;
 }
 
 export interface OpenData {

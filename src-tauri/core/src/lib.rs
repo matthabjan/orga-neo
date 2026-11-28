@@ -341,6 +341,65 @@ impl Store {
 
     // ---------- open (unencrypted) data ----------
 
+    /// Put the newest usable daily copy of open.json back in place, for when
+    /// the app cannot read the current one. The unreadable file is kept in
+    /// backups/ (see `set_open_aside`). Returns false, and changes nothing,
+    /// when there is no usable copy.
+    ///
+    /// A copy identical to the current file is skipped: it would fail the
+    /// same way.
+    pub fn restore_open(&self) -> Result<bool> {
+        let target = self.dir.join("open.json");
+        let current = fs::read(&target).ok();
+        let mut copies: Vec<(u64, PathBuf)> = match fs::read_dir(self.dir.join("backups")) {
+            Ok(entries) => entries.filter_map(|e| open_backup_day(&e.ok()?.path())).collect(),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+            Err(e) => return Err(e.into()),
+        };
+        copies.sort();
+        for (_, path) in copies.into_iter().rev() {
+            let Ok(bytes) = fs::read(&path) else { continue };
+            if current.as_deref() == Some(&bytes[..]) || !is_open_data(&bytes) {
+                continue;
+            }
+            let aside = self.set_open_aside()?;
+            if let Err(err) = atomic_write(&target, &bytes) {
+                // never leave the folder without open.json: that would look like a fresh start
+                if let Some(aside) = aside {
+                    let _ = fs::rename(aside, &target);
+                }
+                return Err(err);
+            }
+            return Ok(true);
+        }
+        Ok(false)
+    }
+
+    /// Move open.json out of the way, to `backups/damaged-open-<seconds>.json`,
+    /// so nothing the user wrote is deleted and the daily copies (named
+    /// `open-<day>.json`) are not disturbed. Returns where it went, or None
+    /// when there was no open.json.
+    pub fn set_open_aside(&self) -> Result<Option<PathBuf>> {
+        let target = self.dir.join("open.json");
+        if !target.exists() {
+            return Ok(None);
+        }
+        let backups = self.dir.join("backups");
+        fs::create_dir_all(&backups)?;
+        let secs = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
+        let mut aside = backups.join(format!("damaged-open-{secs}.json"));
+        let mut n = 2;
+        while aside.exists() {
+            aside = backups.join(format!("damaged-open-{secs}-{n}.json"));
+            n += 1;
+        }
+        fs::rename(&target, &aside)?;
+        Ok(Some(aside))
+    }
+
     pub fn read_open(&self) -> Result<String> {
         match fs::read_to_string(self.dir.join("open.json")) {
             Ok(s) => Ok(s),
@@ -1081,6 +1140,28 @@ fn days_since_epoch() -> u64 {
         .unwrap_or(0)
 }
 
+/// The day number of a daily copy of open.json (`open-<day>.json`), with its path.
+fn open_backup_day(path: &Path) -> Option<(u64, PathBuf)> {
+    let name = path.file_name()?.to_str()?;
+    let day = name.strip_prefix("open-")?.strip_suffix(".json")?.parse().ok()?;
+    Some((day, path.to_path_buf()))
+}
+
+/// Whether `bytes` is open data the app can load: a JSON object whose lists
+/// are lists. The app fills in everything else that is missing.
+fn is_open_data(bytes: &[u8]) -> bool {
+    let Ok(serde_json::Value::Object(root)) = serde_json::from_slice(bytes) else { return false };
+    let list_or_missing = |v: Option<&serde_json::Value>| v.is_none_or(|v| v.is_array());
+    let settings_ok = match root.get("settings") {
+        None => true,
+        Some(serde_json::Value::Object(s)) => list_or_missing(s.get("categories")) && list_or_missing(s.get("tiles")),
+        Some(_) => false,
+    };
+    settings_ok
+        && ["events", "contacts", "notes"].iter().all(|k| list_or_missing(root.get(*k)))
+        && root.get("done").is_none_or(|v| v.is_object())
+}
+
 fn prune_backups(dir: &Path, stem: &str, keep: usize) {
     let prefix = format!("{stem}-");
     let Ok(entries) = fs::read_dir(dir) else { return };
@@ -1252,6 +1333,83 @@ mod tests {
         assert_eq!(s.read_open().unwrap(), r#"{"v":2}"#);
         let backups: Vec<_> = fs::read_dir(tmp.path().join("backups")).unwrap().collect();
         assert_eq!(backups.len(), 1, "one backup per file per day");
+    }
+
+    /// A data folder whose open.json is `current`, with the given daily copies.
+    fn open_with_copies(current: &str, copies: &[(u64, &str)]) -> (tempfile::TempDir, Store) {
+        let tmp = tempfile::tempdir().unwrap();
+        fs::create_dir_all(tmp.path().join("backups")).unwrap();
+        fs::write(tmp.path().join("open.json"), current).unwrap();
+        for (day, text) in copies {
+            fs::write(tmp.path().join("backups").join(format!("open-{day}.json")), text).unwrap();
+        }
+        let s = store(tmp.path());
+        (tmp, s)
+    }
+
+    fn damaged_files(dir: &Path) -> Vec<PathBuf> {
+        fs::read_dir(dir.join("backups"))
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .filter(|p| p.file_name().unwrap().to_str().unwrap().starts_with("damaged-open-"))
+            .collect()
+    }
+
+    #[test]
+    fn restoring_takes_the_newest_usable_copy_and_keeps_the_damaged_file() {
+        let good = r#"{"version":1,"events":[{"id":"a"}],"contacts":[],"notes":[],"done":{}}"#;
+        let (tmp, s) = open_with_copies(
+            "{\"events\":[{\"id\":\"a\"",
+            &[
+                (20001, r#"{"events":[]}"#),
+                (20002, good),
+                // newer copies that cannot be used: cut off, and lists that are not lists
+                (20003, "{\"events\":[{\"id\":\"a\""),
+                (20004, r#"{"events":{},"contacts":[]}"#),
+                (20005, r#"{"settings":{"tiles":"cal"}}"#),
+            ],
+        );
+        assert!(s.restore_open().unwrap());
+        assert_eq!(s.read_open().unwrap(), good);
+        let damaged = damaged_files(tmp.path());
+        assert_eq!(damaged.len(), 1, "the unreadable file is kept");
+        assert_eq!(fs::read_to_string(&damaged[0]).unwrap(), "{\"events\":[{\"id\":\"a\"");
+        // the daily copies are untouched
+        assert_eq!(fs::read_to_string(tmp.path().join("backups/open-20002.json")).unwrap(), good);
+    }
+
+    #[test]
+    fn restoring_skips_a_copy_equal_to_the_current_file() {
+        let same = r#"{"events":[]}"#;
+        let older = r#"{"events":[],"notes":[]}"#;
+        let (_tmp, s) = open_with_copies(same, &[(20001, older), (20002, same)]);
+        assert!(s.restore_open().unwrap());
+        assert_eq!(s.read_open().unwrap(), older);
+    }
+
+    #[test]
+    fn restoring_without_a_usable_copy_changes_nothing() {
+        let (tmp, s) = open_with_copies("not json", &[(20001, "also not json"), (20002, "[1,2]")]);
+        assert!(!s.restore_open().unwrap());
+        assert_eq!(s.read_open().unwrap(), "not json");
+        assert!(damaged_files(tmp.path()).is_empty());
+        // no backups folder at all
+        let tmp = tempfile::tempdir().unwrap();
+        fs::write(tmp.path().join("open.json"), "not json").unwrap();
+        assert!(!store(tmp.path()).restore_open().unwrap());
+    }
+
+    #[test]
+    fn setting_open_aside_keeps_the_file_and_starts_empty() {
+        let (tmp, s) = open_with_copies("not json", &[(20001, r#"{"events":[]}"#)]);
+        let aside = s.set_open_aside().unwrap().expect("there was a file");
+        assert_eq!(fs::read_to_string(aside).unwrap(), "not json");
+        assert_eq!(s.read_open().unwrap(), "", "the app starts without open data");
+        assert!(tmp.path().join("backups/open-20001.json").exists());
+        assert_eq!(s.set_open_aside().unwrap(), None, "nothing left to move");
+        // a later save does not prune or overwrite the damaged file
+        s.write_open(r#"{"v":1}"#).unwrap();
+        assert_eq!(damaged_files(tmp.path()).len(), 1);
     }
 
     /// Open a copy of `backup` as if it were the live vault.

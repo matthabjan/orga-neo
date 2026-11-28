@@ -102,7 +102,7 @@ act("delete-pw", async (el) => {
   toast("Eintrag gelöscht.");
 });
 
-form("pw", async (v) => {
+form("pw", async (v, f) => {
   const err = document.getElementById("form-err")!;
   if (!v.name.trim()) return void (err.textContent = "Bitte tragen Sie ein, wofür das Passwort ist.");
   if (!v.pw) return void (err.textContent = "Bitte tragen Sie das Passwort ein oder klicken Sie auf „Vorschlag“.");
@@ -111,6 +111,9 @@ form("pw", async (v) => {
   const i = list.findIndex((x) => x.id === p.id);
   if (i >= 0) list[i] = p;
   else list.push(p);
+  // If the save fails the dialog stays open with the entry already in memory:
+  // a second "Speichern" must update it, not add it twice.
+  f.querySelector<HTMLInputElement>("[name=id]")!.value = p.id;
   await saveVault();
   closeDialog();
   render();

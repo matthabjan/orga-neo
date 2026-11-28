@@ -45,6 +45,10 @@ export interface Backend {
   status(): Promise<Status>;
   loadOpen(): Promise<string>;
   saveOpen(json: string): Promise<void>;
+  /** After loadOpen() gave something unreadable: put the newest usable daily copy back. The unreadable file is kept in "backups". Resolves false when there is no usable copy. */
+  restoreOpen(): Promise<boolean>;
+  /** After loadOpen() gave something unreadable: move that file to "backups" and start without appointments, contacts and notes. */
+  startEmptyOpen(): Promise<void>;
   vaultCreate(password: string): Promise<Codes>;
   /** Resolves a warning when the vault looks older than last time, else null. */
   vaultUnlock(password: string): Promise<VaultWarning | null>;
@@ -117,6 +121,8 @@ async function tauriBackend(): Promise<Backend> {
     status: () => invoke("status"),
     loadOpen: () => invoke("load_open"),
     saveOpen: (json) => invoke("save_open", { json }),
+    restoreOpen: () => invoke("open_restore_backup"),
+    startEmptyOpen: () => invoke("open_start_empty"),
     vaultCreate: (password) => invoke("vault_create", { password }),
     vaultUnlock: (password) => invoke("vault_unlock", { password }),
     vaultUnlockCode: (code) => invoke("vault_unlock_code", { code }),
@@ -244,6 +250,11 @@ function browserBackend(): Backend {
     }),
     loadOpen: async () => get("open") ?? "",
     saveOpen: async (json) => set("open", json),
+    // The browser stand-in keeps no daily copies.
+    restoreOpen: async () => false,
+    async startEmptyOpen() {
+      localStorage.removeItem(K + "open");
+    },
     async vaultCreate(password) {
       if (password.length < 10) throw "weak_password";
       set("pw", password);

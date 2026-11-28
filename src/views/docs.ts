@@ -348,7 +348,13 @@ async function purge(list: DocMeta[]): Promise<number> {
 
 /** After unlocking: remove documents that have been in the Papierkorb long enough. */
 export async function purgeExpired() {
-  if (S.vault) await purge(expiredDocs(S.vault.docs, new Date()));
+  if (!S.vault) return;
+  try {
+    await purge(expiredDocs(S.vault.docs, new Date()));
+  } catch {
+    // A failed save here must not stop the unlock; it is logged, and the
+    // list is written with the next save.
+  }
 }
 
 act("purge-doc", async (el) => {
@@ -396,7 +402,7 @@ form("doc", async (v) => {
   render();
   toast("Dokument gespeichert.");
 });
-form("folder", async (v) => {
+form("folder", async (v, el) => {
   const name = v.name.trim();
   if (!name) return void (document.getElementById("form-err")!.textContent = "Bitte geben Sie dem Ordner einen Namen.");
   const list = S.vault!.folders;
@@ -406,6 +412,8 @@ form("folder", async (v) => {
     const f = { id: newId(), name, parent: v.parent };
     list.push(f);
     S.docFolder = f.id;
+    // A retry after a failed save renames this folder instead of adding another.
+    el.querySelector<HTMLInputElement>("[name=id]")!.value = f.id;
   }
   await saveVault();
   closeDialog();

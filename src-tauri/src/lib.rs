@@ -175,6 +175,25 @@ fn save_open(state: State<AppState>, json: String) -> CmdResult<()> {
     state.0.lock().unwrap().write_open(&json).map_err(e)
 }
 
+/// Put the newest usable daily copy of open.json back, when the UI could not
+/// read the current one. The unreadable file stays in backups/. Resolves
+/// false when there is no usable copy; then nothing is changed.
+#[tauri::command]
+fn open_restore_backup(state: State<AppState>) -> CmdResult<bool> {
+    let restored = state.0.lock().unwrap().restore_open().map_err(e)?;
+    log::warn!("open.json was unreadable: {}", if restored { "restored from a daily copy" } else { "no usable daily copy" });
+    Ok(restored)
+}
+
+/// Start without open data: the unreadable open.json is moved to backups/,
+/// not deleted.
+#[tauri::command]
+fn open_start_empty(state: State<AppState>) -> CmdResult<()> {
+    state.0.lock().unwrap().set_open_aside().map_err(e)?;
+    log::warn!("open.json was unreadable: set aside, starting without open data");
+    Ok(())
+}
+
 // Secrets from the UI are wrapped in `Zeroizing` at once, so their memory is
 // wiped when the command ends.
 
@@ -862,6 +881,8 @@ pub fn run() {
             status,
             load_open,
             save_open,
+            open_restore_backup,
+            open_start_empty,
             vault_create,
             vault_unlock,
             vault_unlock_code,

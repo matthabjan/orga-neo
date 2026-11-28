@@ -5,7 +5,7 @@ import { ic } from "../icons";
 import { parseIcs, parsePasswordCsv, parseVcf, noteFromFile, notesToMarkdown, toIcs, toPasswordCsv, toVcf } from "../io";
 import { ALL_AREAS, AreaId, BDAY_CAT, CAT_COLORS, Scheme, Settings, TextSize, daysSinceBackup, fmt, newId, parseYmd, ymd } from "../model";
 import { addSampleOpen, addSampleVault } from "../sample";
-import { AREAS, S, act, appName, applySettings, closeDialog, confirmDialog, errorText, esc, flushOpen, form, openDialog, pickTextFiles, render, saveOpen, saveVault, toast } from "../state";
+import { AREAS, S, act, appName, applySettings, closeDialog, confirmDialog, errorText, esc, flushOpen, form, go, openDialog, pickTextFiles, render, saveOpen, saveVault, toast } from "../state";
 import { exportItems } from "./docs";
 import { vDataDirRow } from "./datadir";
 import { vProgramCard } from "./update";
@@ -257,10 +257,46 @@ function busy(f: HTMLFormElement, on: boolean, label: string) {
 }
 function showNewCodes(codes: Codes) {
   lastCodes = codes;
+  // Until "Ich habe sie gedruckt": if the dialog or the app closes first, the
+  // app keeps reminding (see vCodesBanner), as the old sheets no longer work.
+  setCodesPending(true);
   openDialog(`<div class="dh"><h2 id="dlg-title">Neue Notfall-Codes</h2></div>
     <div class="db"><p>Drucken Sie beide Blätter jetzt aus. Die Codes werden nicht noch einmal angezeigt. Die alten Blätter gelten nicht mehr.</p>${codesHtml(codes)}</div>
-    <div class="df"><button class="btn sec" data-act="print-codes">${ic("print")}Drucken</button><button class="btn pri" style="--accent:var(--ink)" data-act="close">Ich habe sie gedruckt</button></div>`);
+    <div class="df"><button class="btn sec" data-act="print-codes">${ic("print")}Drucken</button><button class="btn pri" style="--accent:var(--ink)" data-act="codes-printed">Ich habe sie gedruckt</button></div>`);
 }
+
+/** Note that emergency codes exist which the user has not confirmed printing, or that this is settled. */
+export function setCodesPending(pending: boolean) {
+  if (pending) S.data.settings.codesPending = true;
+  else delete S.data.settings.codesPending;
+  saveOpen();
+}
+
+/**
+ * Shown under the top bar while emergency codes were made but never confirmed
+ * as printed (the app was closed during the setup, or the codes dialog was
+ * dismissed). The codes themselves are not stored anywhere, so the way out is
+ * a new sheet.
+ */
+export function vCodesBanner(): string {
+  if (!S.data.settings.codesPending) return "";
+  return `<div class="upd" role="status">
+    <span class="upd-t">Ihr Notfallblatt ist noch nicht gedruckt. Ohne Notfallblatt gibt es keinen Zugang mehr, falls Sie Ihr Master-Passwort vergessen.</span>
+    <span class="hubsp"></span>
+    <span class="upd-b"><button class="btn pri" style="--accent:var(--ink)" data-act="codes-missing">${ic("print")}Notfallblatt jetzt erstellen</button></span></div>`;
+}
+
+act("codes-printed", () => {
+  setCodesPending(false);
+  closeDialog();
+  render();
+});
+act("codes-missing", () => {
+  if (S.vault) return newCodesDialog();
+  // The banner stays visible there; after unlocking, the same button opens the dialog.
+  go("pw");
+  toast("Öffnen Sie zuerst den Tresor mit Ihrem Master-Passwort. Klicken Sie danach noch einmal auf „Notfallblatt jetzt erstellen“.");
+});
 form("master", async (v, f) => {
   const err = document.getElementById("form-err")!;
   if (!v.cur) return void (err.textContent = S.unlockedWithCode ? "Bitte geben Sie den Code ein." : "Bitte geben Sie Ihr bisheriges Master-Passwort ein.");
@@ -289,7 +325,9 @@ form("master", async (v, f) => {
   }
 });
 act("new-codes", () => {
-  if (!needVault()) return;
+  if (needVault()) newCodesDialog();
+});
+function newCodesDialog() {
   openDialog(`<form data-form="new-codes" novalidate>
     <div class="dh"><h2 id="dlg-title">Neues Notfallblatt erstellen?</h2><button type="button" class="iconbtn x" data-act="close" aria-label="Schließen">${ic("x")}</button></div>
     <div class="db"><p>Die Codes auf den alten Blättern funktionieren danach nicht mehr, nur ältere Sicherungen öffnen sich weiterhin mit ihnen. Zur Bestätigung geben Sie bitte Ihr Master-Passwort ein.</p>
@@ -297,7 +335,7 @@ act("new-codes", () => {
       <div class="hint">Haben Sie es vergessen? Legen Sie unter „Master-Passwort ändern“ ein neues fest und wählen Sie dort „Gleichzeitig neue Notfallblätter erstellen“.</div></div>
       <p class="err" id="form-err" role="alert"></p></div>
     <div class="df"><button type="button" class="btn ghost" data-act="close">Abbrechen</button><button class="btn pri" style="--accent:var(--ink)">Neu erstellen</button></div></form>`);
-});
+}
 form("new-codes", async (v, f) => {
   const err = document.getElementById("form-err")!;
   if (!v.pw) return void (err.textContent = "Bitte geben Sie Ihr Master-Passwort ein.");

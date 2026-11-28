@@ -12,7 +12,7 @@ import { noteInput, vNotes } from "./views/notes";
 import { vPasswords } from "./views/passwords";
 import { checkReminders, initReminders } from "./views/reminders";
 import { settingInput, vSettings } from "./views/settings";
-import { showReloadNote, vMissing } from "./views/datadir";
+import { showReloadNote, vLoadFailed, vMissing } from "./views/datadir";
 import { vSetup } from "./views/setup";
 import { scheduleUpdateCheck } from "./views/update";
 import { lockVault, vGate, vaultLocked } from "./views/vault";
@@ -30,6 +30,11 @@ setRender(() => {
   if (v === "missing") {
     root.innerHTML = vMissing();
     root.querySelector<HTMLElement>("[autofocus]")?.focus();
+    return;
+  }
+  if (v === "loadfail") {
+    root.innerHTML = vLoadFailed();
+    if (!document.querySelector("dialog[open]")) root.querySelector<HTMLElement>("[autofocus]")?.focus();
     return;
   }
   const area = v === "home" || v === "settings" ? null : AREAS[v];
@@ -97,7 +102,7 @@ const onInput = () => {
 };
 for (const type of ["pointerdown", "keydown", "wheel"]) document.addEventListener(type, onInput, { passive: true });
 setInterval(() => {
-  if (S.vault && S.view !== "setup" && Date.now() - lastInput > S.data.settings.autoLock * 60_000)
+  if (S.vault && S.view !== "setup" && S.view !== "loadfail" && Date.now() - lastInput > S.data.settings.autoLock * 60_000)
     void lockVault().then(() => {
       render();
       toast("Der Tresor wurde nach längerer Pause geschlossen.");
@@ -120,13 +125,23 @@ async function boot() {
     return render();
   }
   S.appVersion = await S.backend.appVersion().catch(() => "");
+  let loadFailed = false;
   try {
     S.data = normalizeOpen(JSON.parse((await S.backend.loadOpen()) || "null"));
-  } catch {
-    toast("Die gespeicherten Daten konnten nicht gelesen werden. Im Ordner „backups“ liegt eine Sicherung.");
+  } catch (e) {
+    loadFailed = true;
+    // Only the kind of failure is logged, never the file's content.
+    S.backend.logError(`open.json could not be read: ${e instanceof SyntaxError ? "not valid JSON" : e instanceof Error ? e.name : errorText(e)}`);
   }
   // A vault left open by a reload is closed again: the UI starts locked.
   if (status.unlocked) await S.backend.vaultLock();
+  if (loadFailed) {
+    // Never carry on with the empty stand-in: the next save would overwrite the
+    // file, and the daily copies of the good data run out after two weeks.
+    S.view = "loadfail";
+    applySettings();
+    return render();
+  }
   S.view = status.initialized ? "home" : "setup";
   applySettings();
   render();
@@ -134,7 +149,7 @@ async function boot() {
   S.backend.onFileDrop((count) => {
     if (!count) return;
     if (S.view !== "docs" || !S.vault) return toast("Öffnen Sie „Dokumente“, um Dateien abzulegen.");
-    void S.backend.addDroppedDocs().then(registerDocs, (e) => toast(errorText(e)));
+    void S.backend.addDroppedDocs().then(registerDocs).catch((e) => toast(errorText(e)));
   });
   S.backend.onVaultLocked(() => {
     if (!S.vault) return;

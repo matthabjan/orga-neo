@@ -3,7 +3,7 @@
 import { ic } from "../icons";
 import { addSampleOpen, addSampleVault } from "../sample";
 import { S, act, appName, applySettings, errorText, esc, form, go, render, saveOpen, saveVault } from "../state";
-import { codesHtml, rememberCodes } from "./settings";
+import { codesHtml, rememberCodes, setCodesPending } from "./settings";
 import { loadVault } from "./vault";
 
 export function vSetup(): string {
@@ -62,10 +62,15 @@ form("setup-master", async (v, f) => {
     rememberCodes(codes);
     await loadVault();
     S.data.settings.firstName = S.setup.firstName;
+    // The codes exist from here on, but nobody has printed them yet. If the
+    // app closes before step 3 is confirmed, it reminds after the next start.
+    S.data.settings.codesPending = true;
     if (S.setup.sample) {
       addSampleOpen(S.data);
       addSampleVault(S.vault!);
-      await saveVault();
+      // Only made-up entries: a failed save must not stop the setup, whose
+      // vault already exists (a second try would be refused).
+      await saveVault().catch(() => {});
     }
     saveOpen();
     applySettings();
@@ -81,5 +86,6 @@ form("setup-done", (v) => {
   if (v.ok !== "on") return void (document.getElementById("form-err")!.textContent = "Bitte bestätigen Sie, dass Sie die Codes gesichert haben.");
   S.setup.codes = null;
   rememberCodes(null);
+  setCodesPending(false);
   go("home");
 });

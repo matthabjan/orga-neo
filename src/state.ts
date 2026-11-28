@@ -4,7 +4,8 @@
 import type { Backend, Codes } from "./backend";
 import { AreaId, OpenData, VaultData, emptyOpen, startOfDay, ymd } from "./model";
 
-export type View = "setup" | "missing" | "home" | "settings" | AreaId;
+/** "loadfail": open.json could not be read at start. Nothing is saved while it shows. */
+export type View = "setup" | "missing" | "loadfail" | "home" | "settings" | AreaId;
 
 export const S = {
   backend: null as unknown as Backend,
@@ -86,6 +87,8 @@ async function guard(p: Promise<void>) {
 
 /** Save appointments, contacts, notes and settings (shortly after the last change). */
 export function saveOpen() {
+  // The data on disk could not be read: never write the empty stand-in over it.
+  if (S.view === "loadfail") return;
   markSaved(false);
   clearTimeout(openTimer);
   openTimer = window.setTimeout(() => void guard(S.backend.saveOpen(JSON.stringify(S.data))), 250);
@@ -93,17 +96,31 @@ export function saveOpen() {
 
 /** Write a pending save now (before the app closes for an update). */
 export async function flushOpen() {
-  if (S.saved) return;
+  if (S.saved || S.view === "loadfail") return;
   clearTimeout(openTimer);
   await S.backend.saveOpen(JSON.stringify(S.data));
   markSaved(true);
 }
 
-/** Save passwords and the document list (encrypted). */
+/**
+ * Save passwords and the document list (encrypted).
+ *
+ * Throws "save_failed" when the write did not happen, so the caller stops
+ * instead of reporting success or acting on data that is not on disk (e.g.
+ * moving an original file to the recycle bin). The change stays in memory and
+ * goes out with the next successful save.
+ */
 export async function saveVault() {
   if (!S.vault) return;
   markSaved(false);
-  await guard(S.backend.vaultSave(JSON.stringify(S.vault)));
+  try {
+    await S.backend.vaultSave(JSON.stringify(S.vault));
+  } catch (err) {
+    // The reason goes to the log; it never contains what was being saved.
+    S.backend.logError(`Saving the vault failed: ${errorText(err)}`);
+    throw "save_failed";
+  }
+  markSaved(true);
 }
 
 export function errorText(err: unknown): string {
@@ -116,6 +133,7 @@ export function errorText(err: unknown): string {
       "Der Tresor ist älter als beim letzten Öffnen auf diesem Computer. Haben Sie eine Sicherung zurückgespielt, ist das in Ordnung. Sonst prüfen Sie bitte, ob Ihre Passwörter und Dokumente vollständig sind.",
     vault_mixed:
       "Ein Teil des Tresors passt nicht zum Rest. Möglicherweise wurde eine Datei durch eine ältere ersetzt. Bitte prüfen Sie, ob Ihre Passwörter und Dokumente vollständig sind.",
+    save_failed: "Speichern hat nicht geklappt. Ihre Änderung ist noch nicht gesichert. Bitte versuchen Sie es noch einmal.",
     locked: "Bitte zuerst mit dem Master-Passwort öffnen.",
     too_large: "Das Dokument ist größer als 50 MB.",
     corrupt: "Die Datei ist beschädigt und kann nicht gelesen werden.",
