@@ -5,6 +5,8 @@ import type { Backend, Codes } from "./backend";
 import { AreaId, OpenData, VaultData, emptyOpen, startOfDay, ymd } from "./model";
 
 /** "loadfail": open.json could not be read at start. Nothing is saved while it shows. */
+export type SaveState = "saved" | "busy" | "failed";
+
 export type View = "setup" | "missing" | "loadfail" | "home" | "settings" | AreaId;
 
 export const S = {
@@ -34,6 +36,8 @@ export const S = {
   docFolder: "",
   setup: { step: 1, firstName: "", sample: false, codes: null as Codes | null },
   saved: true,
+  /** What the indicator in the top bar says: "saved", "busy" (a save is under way) or "failed" (all tries failed). */
+  saveState: "saved" as SaveState,
   /** A newer version found on GitHub; `hidden` after "Später" until the next start. */
   update: null as { version: string; hidden: boolean } | null,
 };
@@ -67,21 +71,49 @@ export function go(view: View) {
 
 let openTimer: number | undefined;
 
-function markSaved(ok: boolean) {
-  S.saved = ok;
+export const SAVE_TEXT: Record<SaveState, string> = { saved: "Alles gespeichert", busy: "Wird gespeichert …", failed: "Nicht gespeichert" };
+
+/** Open data and vault are saved separately; the indicator shows the worse of the two. */
+const saveStates = { open: "saved" as SaveState, vault: "saved" as SaveState };
+
+function setSaveState(which: keyof typeof saveStates, state: SaveState) {
+  saveStates[which] = state;
+  const all = Object.values(saveStates);
+  state = all.includes("failed") ? "failed" : all.includes("busy") ? "busy" : "saved";
+  S.saveState = state;
+  S.saved = state === "saved";
   const el = document.getElementById("saved");
   if (el) {
-    el.textContent = ok ? "Alles gespeichert" : "Wird gespeichert …";
-    el.classList.toggle("busy", !ok);
+    el.textContent = SAVE_TEXT[state];
+    el.classList.toggle("busy", state === "busy");
+    el.classList.toggle("failed", state === "failed");
   }
 }
 
-async function guard(p: Promise<void>) {
-  try {
-    await p;
-    markSaved(true);
-  } catch (err) {
-    toast("Speichern fehlgeschlagen: " + errorText(err), { error: true });
+/** Pauses before the 2nd, 3rd and 4th try of a failed save of open.json (a synced or scanned file is often free again a moment later). */
+export const OPEN_RETRY_MS = [1_000, 3_000, 10_000];
+
+/** Counts saves of open.json; a running retry stops when a newer save has started. */
+let openGen = 0;
+
+async function writeOpen(gen: number) {
+  for (let attempt = 0; ; attempt++) {
+    try {
+      // Always the current data: changes made while waiting go out too.
+      await S.backend.saveOpen(JSON.stringify(S.data));
+      if (gen === openGen) setSaveState("open", "saved");
+      return;
+    } catch (err) {
+      if (gen !== openGen) return;
+      if (attempt >= OPEN_RETRY_MS.length) {
+        setSaveState("open", "failed");
+        S.backend.logError(`Saving open.json failed after ${attempt + 1} tries: ${errorText(err)}`);
+        toast("Ihre letzten Änderungen an Terminen, Kontakten oder Notizen konnten nicht gespeichert werden. Sie bleiben erhalten, solange Orga-Neo geöffnet ist. Bitte prüfen Sie, ob der Speicherort erreichbar ist; mit der nächsten Änderung versucht Orga-Neo es erneut.", { error: true });
+        return;
+      }
+      await new Promise((r) => window.setTimeout(r, OPEN_RETRY_MS[attempt]));
+      if (gen !== openGen) return;
+    }
   }
 }
 
@@ -89,17 +121,24 @@ async function guard(p: Promise<void>) {
 export function saveOpen() {
   // The data on disk could not be read: never write the empty stand-in over it.
   if (S.view === "loadfail") return;
-  markSaved(false);
+  setSaveState("open", "busy");
   clearTimeout(openTimer);
-  openTimer = window.setTimeout(() => void guard(S.backend.saveOpen(JSON.stringify(S.data))), 250);
+  const gen = ++openGen;
+  openTimer = window.setTimeout(() => void writeOpen(gen), 250);
 }
 
-/** Write a pending save now (before the app closes for an update). */
+/** Write a pending save now (before the app closes or restarts for an update). Throws when the write fails. */
 export async function flushOpen() {
   if (S.saved || S.view === "loadfail") return;
   clearTimeout(openTimer);
-  await S.backend.saveOpen(JSON.stringify(S.data));
-  markSaved(true);
+  const gen = ++openGen;
+  try {
+    await S.backend.saveOpen(JSON.stringify(S.data));
+  } catch (err) {
+    if (gen === openGen) setSaveState("open", "failed");
+    throw err;
+  }
+  if (gen === openGen) setSaveState("open", "saved");
 }
 
 /**
@@ -112,15 +151,16 @@ export async function flushOpen() {
  */
 export async function saveVault() {
   if (!S.vault) return;
-  markSaved(false);
+  setSaveState("vault", "busy");
   try {
     await S.backend.vaultSave(JSON.stringify(S.vault));
   } catch (err) {
+    setSaveState("vault", "failed");
     // The reason goes to the log; it never contains what was being saved.
     S.backend.logError(`Saving the vault failed: ${errorText(err)}`);
     throw "save_failed";
   }
-  markSaved(true);
+  setSaveState("vault", "saved");
 }
 
 export function errorText(err: unknown): string {

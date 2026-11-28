@@ -2,7 +2,7 @@
 
 import { ic } from "../icons";
 import { AreaId, addDays, ageOn, fmt, initials, occurrences, relDay, relLower, startOfDay } from "../model";
-import { AREAS, S, act, appName, esc, go, render } from "../state";
+import { AREAS, S, SAVE_TEXT, act, appName, esc, go, render } from "../state";
 import { catStyle } from "./cal";
 import { liveDocs } from "./docs";
 import { vCodesBanner } from "./settings";
@@ -15,7 +15,7 @@ export function shell(inner: string): string {
     <div class="brand"><span class="rings" aria-hidden="true"><i></i><i></i><i></i></span>${esc(appName())}</div>
     ${S.view !== "home" ? `<button class="back" data-act="go" data-view="home">${ic("left")}Zur Startseite</button>` : ""}
     <span class="hubsp"></span>
-    <span class="saved ${S.saved ? "" : "busy"}" id="saved">${S.saved ? "Alles gespeichert" : "Wird gespeichert …"}</span>
+    <span class="saved ${S.saveState === "saved" ? "" : S.saveState}" id="saved">${SAVE_TEXT[S.saveState]}</span>
     ${S.vault ? `<button class="plain" data-act="lock-vault" title="Passwörter und Dokumente wieder verschließen">${ic("lock")}Tresor schließen</button>` : ""}
     <button class="plain" data-act="go" data-view="settings" ${S.view === "settings" ? 'aria-current="page"' : ""}>${ic("gear")}Einstellungen</button>
   </header>

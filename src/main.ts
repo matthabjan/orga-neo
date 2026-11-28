@@ -3,7 +3,7 @@ import "./styles.css";
 
 import { createBackend } from "./backend";
 import { normalizeOpen } from "./model";
-import { AREAS, S, act, actions, applySettings, closeDialog, dialogClosed, errorText, forms, render, setRender, toast, toastError } from "./state";
+import { AREAS, S, act, actions, applySettings, closeDialog, dialogClosed, errorText, flushOpen, forms, render, setRender, toast, toastError } from "./state";
 import { vCal } from "./views/cal";
 import { vContacts } from "./views/contacts";
 import { registerDocs, vDocs } from "./views/docs";
@@ -146,6 +146,8 @@ async function boot() {
   applySettings();
   render();
   showReloadNote();
+  // A change made just before closing is still in the 250 ms wait: write it now.
+  S.backend.onCloseRequested(() => flushOpen());
   S.backend.onFileDrop((count) => {
     if (!count) return;
     if (S.view !== "docs" || !S.vault) return toast("Öffnen Sie „Dokumente“, um Dateien abzulegen.");

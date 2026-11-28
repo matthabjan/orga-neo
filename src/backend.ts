@@ -87,6 +87,8 @@ export interface Backend {
   saveTextFile(fileName: string, contents: string): Promise<boolean>;
   /** Called with the number of files dropped onto the window. The paths stay in Rust. */
   onFileDrop(handler: (count: number) => void): void;
+  /** Runs `handler` when the window is asked to close, before it closes. Closing goes ahead after at most a few seconds, even if `handler` fails. */
+  onCloseRequested(handler: () => Promise<void>): void;
   bringToFront(): Promise<void>;
   /** Version of the running program, e.g. "0.2.0". */
   appVersion(): Promise<string>;
@@ -155,6 +157,13 @@ async function tauriBackend(): Promise<Backend> {
     saveTextFile: (fileName, contents) => invoke("save_text_file", { fileName, contents }),
     onFileDrop(handler) {
       void listen<number>("files-dropped", (ev) => handler(ev.payload));
+    },
+    onCloseRequested(handler) {
+      // The window closes when this resolves (needs core:window:allow-destroy).
+      // It must never hang or fail: at most 3 s, errors are already reported.
+      void getCurrentWindow().onCloseRequested(async () => {
+        await Promise.race([handler().catch(() => {}), new Promise((r) => setTimeout(r, 3000))]);
+      });
     },
     async bringToFront() {
       const w = getCurrentWindow();
@@ -358,6 +367,10 @@ function browserBackend(): Backend {
       return true;
     },
     onFileDrop() {},
+    onCloseRequested(handler) {
+      // localStorage writes at once, before the page goes.
+      window.addEventListener("pagehide", () => void handler().catch(() => {}));
+    },
     async bringToFront() {
       window.focus();
     },

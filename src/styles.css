@@ -47,6 +47,8 @@
 .btnrow { display: flex; gap: .7rem; flex-wrap: wrap; margin-top: 1rem; }
 .iconbtn.sm { width: 2.7rem; height: 2.7rem; }
 .saved.busy::before { background: var(--focus); }
+.saved.failed { color: #FFB4B4; font-weight: 700; }
+.saved.failed::before { background: #E5484D; }
 .hubbar .plain[aria-current="page"] { background: rgba(255,255,255,.16); color: #fff; }
 .paper { background: var(--paper); border-color: var(--paper-line); }
 .ntext { background: repeating-linear-gradient(transparent 0 calc(1.75em - 1px), var(--paper-line) calc(1.75em - 1px) 1.75em); }
