@@ -77,6 +77,22 @@ enum DirSource {
     Default,
 }
 
+impl DirSource {
+    /// For the log: where the folder came from, without naming it.
+    fn label(self) -> &'static str {
+        match self {
+            DirSource::Env => "set by ORGA_NEO_DIR",
+            DirSource::Chosen => "chosen in the settings",
+            DirSource::Default => "standard",
+        }
+    }
+}
+
+/// A folder as the log may show it: the home folder (with the user name) as `~`.
+fn log_path(app: &AppHandle, path: &std::path::Path) -> String {
+    orga_core::path_for_log(path, app.path().home_dir().ok().as_deref())
+}
+
 struct DataDirs {
     source: Mutex<DirSource>,
     /// Folder picked in the settings, waiting for `data_dir_apply`.
@@ -698,7 +714,7 @@ fn data_dir_pick(window: Window, state: State<AppState>, dirs: State<DataDirs>) 
 fn data_dir_apply(app: AppHandle, state: State<AppState>, dirs: State<DataDirs>, mode: String) -> CmdResult<()> {
     let target = dirs.pending.lock().unwrap().take().ok_or("io: Bitte wählen Sie den Ordner noch einmal.")?;
     let mut store = state.0.lock().unwrap();
-    let old = store.dir().display().to_string();
+    let old = log_path(&app, store.dir());
     let remember = || {
         let mut config = read_config(&app);
         config.data_dir = Some(target.clone());
@@ -714,7 +730,7 @@ fn data_dir_apply(app: AppHandle, state: State<AppState>, dirs: State<DataDirs>,
         _ => return Err("io: Ungültige Auswahl.".into()),
     }
     *dirs.source.lock().unwrap() = DirSource::Chosen;
-    log::info!("data folder changed ({mode}): {old} -> {}", target.display());
+    log::info!("data folder changed ({mode}), now {}: {old} -> {}", DirSource::Chosen.label(), log_path(&app, &target));
     Ok(())
 }
 
@@ -729,7 +745,7 @@ fn data_dir_reset(app: AppHandle, state: State<AppState>, dirs: State<DataDirs>)
     config.data_dir = None;
     write_config(&app, &config).map_err(io)?;
     let dir = default_data_dir(&app);
-    log::info!("data folder reset to {}", dir.display());
+    log::info!("data folder reset to the {} folder: {}", DirSource::Default.label(), log_path(&app, &dir));
     *state.0.lock().unwrap() = Store::new(dir);
     *dirs.source.lock().unwrap() = DirSource::Default;
     Ok(())
@@ -864,7 +880,7 @@ pub fn run() {
                 app.manage(update::PendingUpdate::default());
             }
             let (dir, source) = data_dir(app.handle());
-            log::info!("Orga-Neo {} starting, data folder {}", app.package_info().version, dir.display());
+            log::info!("Orga-Neo {} starting, data folder {}: {}", app.package_info().version, source.label(), log_path(app.handle(), &dir));
             app.manage(AppState(Mutex::new(Store::new(dir))));
             app.manage(DataDirs { source: Mutex::new(source), pending: Mutex::new(None) });
             app.manage(Dropped(Mutex::new(Vec::new())));

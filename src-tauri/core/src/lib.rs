@@ -1169,6 +1169,32 @@ fn days_since_epoch() -> u64 {
         .unwrap_or(0)
 }
 
+/// `path` for the log, with the user's home folder shortened to `~`: the
+/// home folder carries the Windows user name, which must not be logged.
+/// Parts are compared ignoring case on Windows, where C:\Users\Name and
+/// c:\users\name are the same folder.
+pub fn path_for_log(path: &Path, home: Option<&Path>) -> String {
+    let same = |a: &std::ffi::OsStr, b: &std::ffi::OsStr| {
+        if cfg!(windows) {
+            a.to_string_lossy().eq_ignore_ascii_case(&b.to_string_lossy())
+        } else {
+            a == b
+        }
+    };
+    if let Some(home) = home.filter(|h| h.components().count() > 1) {
+        let mut parts = path.components();
+        if home.components().all(|h| parts.next().is_some_and(|p| same(h.as_os_str(), p.as_os_str()))) {
+            let rest = parts.as_path();
+            return if rest.as_os_str().is_empty() {
+                "~".into()
+            } else {
+                format!("~{}{}", std::path::MAIN_SEPARATOR, rest.display())
+            };
+        }
+    }
+    path.display().to_string()
+}
+
 /// The day number of a daily copy of open.json (`open-<day>.json`), with its path.
 fn open_backup_day(path: &Path) -> Option<(u64, PathBuf)> {
     let name = path.file_name()?.to_str()?;
@@ -1401,6 +1427,21 @@ mod tests {
         if !cfg!(windows) {
             assert!(!is_sharing_error(&std::io::Error::from_raw_os_error(13)));
         }
+    }
+
+    #[test]
+    fn logged_paths_hide_the_home_folder() {
+        let home = Path::new("/home/erika");
+        let inside = home.join("Documents").join("Orga-Neo");
+        assert_eq!(path_for_log(&inside, Some(home)), format!("~{0}Documents{0}Orga-Neo", std::path::MAIN_SEPARATOR));
+        assert_eq!(path_for_log(Path::new("/home/erika"), Some(home)), "~");
+        // a folder elsewhere stays as it is
+        assert_eq!(path_for_log(Path::new("/media/usb/Orga-Neo"), Some(home)), "/media/usb/Orga-Neo");
+        // a name that merely starts like the home folder is not inside it
+        assert_eq!(path_for_log(Path::new("/home/erikas-mann/Orga"), Some(home)), "/home/erikas-mann/Orga");
+        // no home folder known, or a root as home: nothing is shortened
+        assert_eq!(path_for_log(Path::new("/home/erika/x"), None), "/home/erika/x");
+        assert_eq!(path_for_log(Path::new("/x"), Some(Path::new("/"))), "/x");
     }
 
     /// A data folder whose open.json is `current`, with the given daily copies.
