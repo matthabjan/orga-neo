@@ -1073,7 +1073,7 @@ fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
         f.write_all(bytes)?;
         f.sync_all()?;
     }
-    fs::rename(&tmp, path)?;
+    retry_io(RENAME_PAUSES_MS, is_sharing_error, || fs::rename(&tmp, path))?;
     // Make the rename itself survive a power cut. (Windows has no handle for
     // folders here; NTFS logs the rename.)
     #[cfg(unix)]
@@ -1083,6 +1083,35 @@ fn atomic_write(path: &Path, bytes: &[u8]) -> Result<()> {
         }
     }
     Ok(())
+}
+
+/// Pauses between tries of the final rename. On Windows, OneDrive or a virus
+/// scanner can hold the target for a moment; about two seconds in all.
+const RENAME_PAUSES_MS: &[u64] = &[50, 100, 250, 500, 1000];
+
+/// Run `op`, and again after each pause while it fails with an error that
+/// `transient` calls passing. Any other error is returned at once.
+fn retry_io<T>(pauses_ms: &[u64], transient: fn(&std::io::Error) -> bool, mut op: impl FnMut() -> std::io::Result<T>) -> std::io::Result<T> {
+    let mut pauses = pauses_ms.iter();
+    loop {
+        match op() {
+            Err(e) if transient(&e) => match pauses.next() {
+                Some(ms) => std::thread::sleep(std::time::Duration::from_millis(*ms)),
+                None => return Err(e),
+            },
+            other => return other,
+        }
+    }
+}
+
+/// A file another program holds open right now (Windows only): access
+/// denied, sharing violation, lock violation.
+fn is_sharing_error(e: &std::io::Error) -> bool {
+    cfg!(windows) && e.raw_os_error().is_some_and(is_windows_sharing_code)
+}
+
+fn is_windows_sharing_code(code: i32) -> bool {
+    matches!(code, 5 | 32 | 33)
 }
 
 /// Copy a file or folder tree, checking each file's size. A missing source is skipped.
@@ -1333,6 +1362,45 @@ mod tests {
         assert_eq!(s.read_open().unwrap(), r#"{"v":2}"#);
         let backups: Vec<_> = fs::read_dir(tmp.path().join("backups")).unwrap().collect();
         assert_eq!(backups.len(), 1, "one backup per file per day");
+    }
+
+    #[test]
+    fn a_held_file_is_tried_again_and_other_errors_are_not() {
+        use std::io::{Error, ErrorKind};
+        let busy = |e: &Error| e.kind() == ErrorKind::PermissionDenied;
+        // free again on the third try
+        let mut tries = 0;
+        let r = retry_io(&[1, 1, 1], busy, || {
+            tries += 1;
+            if tries < 3 { Err(Error::from(ErrorKind::PermissionDenied)) } else { Ok(tries) }
+        });
+        assert_eq!(r.unwrap(), 3);
+        // held for good: all pauses used, then the error
+        let mut tries = 0;
+        let r: std::io::Result<()> = retry_io(&[1, 1], busy, || {
+            tries += 1;
+            Err(Error::from(ErrorKind::PermissionDenied))
+        });
+        assert_eq!(r.unwrap_err().kind(), ErrorKind::PermissionDenied);
+        assert_eq!(tries, 3);
+        // anything else: no second try
+        let mut tries = 0;
+        let r: std::io::Result<()> = retry_io(&[1, 1], busy, || {
+            tries += 1;
+            Err(Error::from(ErrorKind::NotFound))
+        });
+        assert!(r.is_err());
+        assert_eq!(tries, 1);
+    }
+
+    #[test]
+    fn only_sharing_errors_count_as_a_held_file() {
+        assert!(is_windows_sharing_code(5) && is_windows_sharing_code(32) && is_windows_sharing_code(33));
+        assert!(!is_windows_sharing_code(2) && !is_windows_sharing_code(112));
+        // elsewhere nothing is retried: a failed rename there is not a passing lock
+        if !cfg!(windows) {
+            assert!(!is_sharing_error(&std::io::Error::from_raw_os_error(13)));
+        }
     }
 
     /// A data folder whose open.json is `current`, with the given daily copies.
