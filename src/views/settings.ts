@@ -7,7 +7,7 @@ import { ALL_AREAS, AreaId, BDAY_CAT, CAT_COLORS, Scheme, Settings, TextSize, da
 import { addSampleOpen, addSampleVault } from "../sample";
 import { AREAS, S, act, appName, applySettings, closeDialog, confirmDialog, errorText, esc, flushOpen, form, go, openDialog, pickTextFiles, render, saveOpen, saveVault, toast, toastError } from "../state";
 import { exportItems } from "./docs";
-import { vDataDirRow } from "./datadir";
+import { reloadWith, vDataDirRow } from "./datadir";
 import { vProgramCard } from "./update";
 
 const ORIGINALS: [Settings["originals"], string][] = [
@@ -30,10 +30,10 @@ function vBackupCard(): string {
   return `<section class="card"><h2>Datensicherung</h2>
     <p class="lead">Eine Sicherung ist eine vollständige Kopie aller Daten, zum Beispiel auf einem USB-Stick. Passwörter und Dokumente bleiben darin verschlüsselt. Geht der Computer kaputt oder verloren, holen Sie damit alles zurück.</p>
     <p class="hint-line">${status}</p>
-    <div class="btnrow"><button class="btn sec" data-act="backup-create">${ic("download")}Sicherung anlegen</button></div>
+    <div class="btnrow"><button class="btn sec" data-act="backup-create">${ic("download")}Sicherung anlegen</button><button class="btn sec" data-act="backup-restore">${ic("upload")}Sicherung zurückholen</button></div>
     <ul class="notes-list">
       <li>Eine Sicherung öffnet sich mit dem Master-Passwort und dem Notfallblatt, die beim Sichern gültig waren.</li>
-      <li>Zum Zurückholen wählen Sie unter „Speicherort ändern“ den Sicherungsordner.</li>${oneDrive}
+      <li>Zum Zurückholen klicken Sie auf „Sicherung zurückholen“. Ihr bisheriger Stand wird dabei nicht gelöscht, sondern im Datenordner aufbewahrt.</li>${oneDrive}
     </ul>
   </section>`;
 }
@@ -444,6 +444,32 @@ act("backup-create", async (el) => {
   } finally {
     btn.disabled = false;
     btn.innerHTML = label;
+  }
+});
+act("backup-restore", async () => {
+  const b = await S.backend.restorePick();
+  if (!b) return;
+  const when = b.written ? fmt(new Date(b.written * 1000), { day: "numeric", month: "long", year: "numeric", hour: "2-digit", minute: "2-digit" }) : "unbekannt";
+  openDialog(`<div class="dh"><h2 id="dlg-title">Diese Sicherung zurückholen?</h2><button type="button" class="iconbtn x" data-act="close" aria-label="Schließen">${ic("x")}</button></div>
+    <div class="db"><p class="ddir-path">${esc(b.path)}</p>
+      <p>Stand vom ${esc(when)}, ${b.docs === 1 ? "1 Dokument" : `${b.docs} Dokumente`}.</p>
+      <p>Alle Termine, Kontakte, Notizen, Passwörter und Dokumente haben danach den Stand dieser Sicherung. Was Sie seitdem eingetragen haben, fehlt dann.</p>
+      <p><b>Passwörter und Dokumente öffnen sich danach mit dem Master-Passwort und dem Notfallblatt, die am Tag der Sicherung gültig waren.</b></p>
+      <p class="hint-line">Ihr jetziger Stand wird nicht gelöscht. Orga-Neo legt ihn im Datenordner in einen Ordner „vor-wiederherstellung-…“. Von dort lässt er sich genauso zurückholen.</p></div>
+    <div class="df"><button type="button" class="btn ghost" data-act="close">Abbrechen</button><button type="button" class="btn pri" style="--accent:var(--ink)" data-act="backup-restore-apply">Zurückholen</button></div>`);
+});
+act("backup-restore-apply", async (el) => {
+  (el as HTMLButtonElement).disabled = true;
+  try {
+    // A pending change must not arrive after the restore and overwrite it.
+    await flushOpen();
+    S.restoring = true;
+    const aside = await S.backend.restoreApply();
+    reloadWith(`Die Sicherung wurde zurückgeholt. Ihr vorheriger Stand liegt im Datenordner im Ordner „${aside}“. Öffnen Sie Passwörter und Dokumente mit dem Master-Passwort vom Tag der Sicherung.`);
+  } catch (e) {
+    S.restoring = false;
+    (el as HTMLButtonElement).disabled = false;
+    throw e;
   }
 });
 act("load-sample", async () => {

@@ -95,6 +95,8 @@ fn log_path(app: &AppHandle, path: &std::path::Path) -> String {
 
 struct DataDirs {
     source: Mutex<DirSource>,
+    /// Backup folder picked for a restore, waiting for `backup_restore_apply`.
+    restore: Mutex<Option<PathBuf>>,
     /// Folder picked in the settings, waiting for `data_dir_apply`.
     pending: Mutex<Option<PathBuf>>,
 }
@@ -647,6 +649,43 @@ fn doc_export_all(window: Window, state: State<AppState>, items: Vec<ExportItem>
     Ok(Some(count))
 }
 
+/// What a folder picked for a restore holds (the path stays on this side).
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct PickedBackup {
+    /// For display only.
+    path: String,
+    /// When its vault was last written, seconds since 1970.
+    written: Option<u64>,
+    docs: usize,
+}
+
+/// Let the user pick a backup folder and check it. Nothing changes yet;
+/// `backup_restore_apply` restores it. None when the user cancels.
+#[tauri::command(async)]
+fn backup_restore_pick(window: Window, state: State<AppState>, dirs: State<DataDirs>) -> CmdResult<Option<PickedBackup>> {
+    let Some(picked) = dialog(&window, "Sicherung auswählen").blocking_pick_folder().and_then(|p| p.into_path().ok()) else {
+        return Ok(None);
+    };
+    let info = state.0.lock().unwrap().check_backup(&picked).map_err(e)?;
+    let path = picked.display().to_string();
+    *dirs.restore.lock().unwrap() = Some(picked);
+    Ok(Some(PickedBackup { path, written: info.written, docs: info.docs }))
+}
+
+/// Restore the folder from `backup_restore_pick` into the data folder. The
+/// replaced data is moved, not deleted, into a folder inside the data
+/// folder, whose name is returned. The vault is locked first.
+#[tauri::command(async)]
+fn backup_restore_apply(app: AppHandle, state: State<AppState>, dirs: State<DataDirs>) -> CmdResult<String> {
+    let backup = dirs.restore.lock().unwrap().take().ok_or("io: Bitte wählen Sie die Sicherung noch einmal.")?;
+    // Note the vault's write counter and clear opened copies, as on every lock.
+    lock_all(&app);
+    let aside = state.0.lock().unwrap().restore_from(&backup).map_err(e)?;
+    log::info!("backup restored; previous data kept in the data folder");
+    Ok(aside.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default())
+}
+
 /// Copy all data, still encrypted, into a new folder named `name` inside a
 /// folder the user picks. Resolves the new folder for display, or None on cancel.
 #[tauri::command(async)]
@@ -888,7 +927,7 @@ pub fn run() {
             let (dir, source) = data_dir(app.handle());
             log::info!("Orga-Neo {} starting, data folder {}: {}", app.package_info().version, source.label(), log_path(app.handle(), &dir));
             app.manage(AppState(Mutex::new(Store::new(dir))));
-            app.manage(DataDirs { source: Mutex::new(source), pending: Mutex::new(None) });
+            app.manage(DataDirs { source: Mutex::new(source), pending: Mutex::new(None), restore: Mutex::new(None) });
             app.manage(Dropped(Mutex::new(Vec::new())));
             app.manage(Originals(Mutex::new(HashMap::new())));
             app.manage(Idle { last: Mutex::new(SystemTime::now()), minutes: AtomicU64::new(10) });
@@ -926,6 +965,8 @@ pub fn run() {
             doc_trash_originals,
             doc_open,
             backup_create,
+            backup_restore_pick,
+            backup_restore_apply,
             save_text_file,
             data_dir_pick,
             data_dir_apply,

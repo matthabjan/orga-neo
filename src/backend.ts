@@ -22,6 +22,15 @@ export interface AddResult {
 
 const nothingAdded = (): AddResult => ({ added: [], tooLarge: [] });
 
+/** A folder picked for "Sicherung zurückholen", already checked. */
+export interface PickedBackup {
+  /** For display only; the path stays in the desktop app. */
+  path: string;
+  /** When its vault was last written, seconds since 1970. */
+  written: number | null;
+  docs: number;
+}
+
 /** A document file in the data folder that the document list does not know. */
 export interface FoundDoc {
   id: string;
@@ -93,6 +102,10 @@ export interface Backend {
   addDroppedDocs(): Promise<AddResult>;
   docRead(id: string): Promise<Uint8Array>;
   docDelete(id: string): Promise<void>;
+  /** Pick and check a backup folder for a restore. Resolves null on cancel; nothing changes yet. */
+  restorePick(): Promise<PickedBackup | null>;
+  /** Restore the picked backup. The replaced data is kept in a folder inside the data folder, whose name this resolves. Locks the vault. */
+  restoreApply(): Promise<string>;
   /** Document files not in the list (`known`: all listed ids, also those in the Papierkorb) that this vault opens. Never deletes. */
   docsUnlisted(known: string[]): Promise<FoundDoc[]>;
   /** Save a decrypted copy. Resolves false when the user cancels. */
@@ -169,6 +182,8 @@ async function tauriBackend(): Promise<Backend> {
     },
     docDelete: (id) => invoke("doc_delete", { id }),
     docsUnlisted: (known) => invoke("docs_unlisted", { known }),
+    restorePick: () => invoke("backup_restore_pick"),
+    restoreApply: () => invoke("backup_restore_apply"),
     docExport: (id, fileName) => invoke("doc_export", { id, fileName }),
     async docExportAll(items) {
       return (await invoke<number | null>("doc_export_all", { items })) ?? -1;
@@ -370,6 +385,8 @@ function browserBackend(): Backend {
       if (!d) throw "io: Dokument nur in dieser Browser-Sitzung verfügbar";
       return d;
     },
+    restorePick: desktopOnly,
+    restoreApply: desktopOnly,
     async docsUnlisted(known) {
       need();
       const listed = new Set(known);

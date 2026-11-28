@@ -38,6 +38,8 @@ export const S = {
   saved: true,
   /** What the indicator in the top bar says: "saved", "busy" (a save is under way) or "failed" (all tries failed). */
   saveState: "saved" as SaveState,
+  /** A restore is replacing the data on disk: nothing may be saved until the app reloads. */
+  restoring: false,
   /** A newer version found on GitHub; `hidden` after "Später" until the next start. */
   update: null as { version: string; hidden: boolean } | null,
 };
@@ -117,10 +119,17 @@ async function writeOpen(gen: number) {
   }
 }
 
+/**
+ * True while open data must not be written: it could not be read at start
+ * (the empty stand-in would overwrite it), or a restore is replacing it.
+ */
+export function savesBlocked(): boolean {
+  return S.view === "loadfail" || S.restoring;
+}
+
 /** Save appointments, contacts, notes and settings (shortly after the last change). */
 export function saveOpen() {
-  // The data on disk could not be read: never write the empty stand-in over it.
-  if (S.view === "loadfail") return;
+  if (savesBlocked()) return;
   setSaveState("open", "busy");
   clearTimeout(openTimer);
   const gen = ++openGen;
@@ -129,7 +138,7 @@ export function saveOpen() {
 
 /** Write a pending save now (before the app closes or restarts for an update). Throws when the write fails. */
 export async function flushOpen() {
-  if (S.saved || S.view === "loadfail") return;
+  if (S.saved || savesBlocked()) return;
   clearTimeout(openTimer);
   const gen = ++openGen;
   try {
@@ -173,6 +182,8 @@ export function errorText(err: unknown): string {
       "Der Tresor ist älter als beim letzten Öffnen auf diesem Computer. Haben Sie eine Sicherung zurückgespielt, ist das in Ordnung. Sonst prüfen Sie bitte, ob Ihre Passwörter und Dokumente vollständig sind.",
     vault_mixed:
       "Ein Teil des Tresors passt nicht zum Rest. Möglicherweise wurde eine Datei durch eine ältere ersetzt. Bitte prüfen Sie, ob Ihre Passwörter und Dokumente vollständig sind.",
+    no_backup: "In diesem Ordner liegt keine Orga-Neo-Sicherung. Wählen Sie den Ordner, der beim Sichern angelegt wurde, zum Beispiel „Orga-Neo-Sicherung 2026-05-01“.",
+    backup_is_current: "Das ist Ihr aktueller Datenordner und keine Sicherung.",
     save_failed: "Speichern hat nicht geklappt. Ihre Änderung ist noch nicht gesichert. Bitte versuchen Sie es noch einmal.",
     locked: "Bitte zuerst mit dem Master-Passwort öffnen.",
     too_large: "Das Dokument ist größer als 50 MB.",

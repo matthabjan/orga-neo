@@ -7,7 +7,7 @@ import { S, act, appName, confirmDialog, esc, flushOpen, toast } from "../state"
 const NOTE_KEY = "orga-neo:after-reload";
 
 /** Restart the interface on the new folder, with a message for after the reload. */
-function reloadWith(note: string) {
+export function reloadWith(note: string) {
   try {
     sessionStorage.setItem(NOTE_KEY, note);
   } catch {

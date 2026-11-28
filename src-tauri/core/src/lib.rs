@@ -86,11 +86,26 @@ pub enum Error {
     InsideCurrent,
     #[error("target_has_data")]
     TargetHasData,
+    /// The folder picked for a restore holds no Orga-Neo backup.
+    #[error("no_backup")]
+    NoBackup,
+    /// The folder picked for a restore is the data folder itself (or lies in its data).
+    #[error("backup_is_current")]
+    BackupIsCurrent,
     #[error("io: {0}")]
     Io(#[from] std::io::Error),
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
+
+/// What `Store::check_backup` found in a folder picked for a restore.
+#[derive(Debug, Serialize)]
+pub struct BackupInfo {
+    /// When its vault was last written (seconds since 1970), for "Stand vom …".
+    pub written: Option<u64>,
+    /// Number of encrypted document files in it.
+    pub docs: usize,
+}
 
 /// What `Store::add_files` did.
 #[derive(Debug, Default)]
@@ -368,6 +383,94 @@ impl Store {
         Ok(())
     }
 
+    /// Check a folder picked for a restore: a copy of a data folder (from
+    /// "Sicherung anlegen", any version) with a readable vault.json, and an
+    /// open.json the app can load if there is one. It must not be the data
+    /// folder or lie in the data that a restore moves aside.
+    pub fn check_backup(&self, backup: &Path) -> Result<BackupInfo> {
+        let (current, picked) = (resolve(&self.dir), resolve(backup));
+        if picked == current || DATA_ENTRIES.iter().any(|name| picked.starts_with(current.join(name))) {
+            return Err(Error::BackupIsCurrent);
+        }
+        let vault = match fs::read(backup.join("vault.json")) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Err(Error::NoBackup),
+            Err(e) => return Err(e.into()),
+        };
+        serde_json::from_slice::<VaultFile>(&vault).map_err(|_| Error::Corrupt)?;
+        match fs::read(backup.join("open.json")) {
+            Ok(bytes) if !is_open_data(&bytes) => return Err(Error::Corrupt),
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.into()),
+            _ => {}
+        }
+        let written = fs::metadata(backup.join("vault.json"))
+            .and_then(|m| m.modified())
+            .ok()
+            .map(unix_secs);
+        let docs = fs::read_dir(backup.join("docs"))
+            .map(|entries| entries.flatten().filter(|e| e.file_name().to_string_lossy().ends_with(".enc")).count())
+            .unwrap_or(0);
+        Ok(BackupInfo { written, docs })
+    }
+
+    /// Replace the data with the backup in `backup` (see `check_backup`).
+    ///
+    /// The current open.json, vault.json, docs/ and backups/ are first moved,
+    /// not copied, into a new folder `vor-wiederherstellung-<seconds>` inside
+    /// the data folder; nothing is deleted, and that folder can itself be
+    /// restored later. Then the backup's entries are copied in. If anything
+    /// fails, the copies are removed and the moved data is put back. The vault
+    /// is locked afterwards: the backup opens with the password and codes of
+    /// its day. Returns the folder holding the previous data.
+    pub fn restore_from(&mut self, backup: &Path) -> Result<PathBuf> {
+        self.check_backup(backup)?;
+        self.lock();
+        let aside = self.new_aside_dir()?;
+        let mut moved = Vec::new();
+        for name in DATA_ENTRIES {
+            let from = self.dir.join(name);
+            if !from.exists() {
+                continue;
+            }
+            if let Err(err) = retry_io(RENAME_PAUSES_MS, is_sharing_error, || fs::rename(&from, aside.join(name))) {
+                self.put_back(&aside, &moved);
+                return Err(err.into());
+            }
+            moved.push(name);
+        }
+        let copied = DATA_ENTRIES.iter().try_for_each(|name| copy_tree(&backup.join(name), &self.dir.join(name)));
+        if let Err(err) = copied {
+            // only copies of the backup are here now: the data was moved aside
+            for name in DATA_ENTRIES {
+                let _ = remove_entry(&self.dir.join(name));
+            }
+            self.put_back(&aside, &moved);
+            return Err(err.into());
+        }
+        Ok(aside)
+    }
+
+    /// A new, empty folder for the data a restore replaces.
+    fn new_aside_dir(&self) -> Result<PathBuf> {
+        let secs = unix_secs(std::time::SystemTime::now());
+        let mut aside = self.dir.join(format!("vor-wiederherstellung-{secs}"));
+        let mut n = 2;
+        while aside.exists() {
+            aside = self.dir.join(format!("vor-wiederherstellung-{secs}-{n}"));
+            n += 1;
+        }
+        fs::create_dir_all(&aside)?;
+        Ok(aside)
+    }
+
+    /// Undo the moves of a failed restore. The folder `aside` goes only if empty.
+    fn put_back(&self, aside: &Path, moved: &[&str]) {
+        for name in moved {
+            let _ = retry_io(RENAME_PAUSES_MS, is_sharing_error, || fs::rename(aside.join(name), self.dir.join(name)));
+        }
+        let _ = fs::remove_dir(aside);
+    }
+
     // ---------- open (unencrypted) data ----------
 
     /// Put the newest usable daily copy of open.json back in place, for when
@@ -415,10 +518,7 @@ impl Store {
         }
         let backups = self.dir.join("backups");
         fs::create_dir_all(&backups)?;
-        let secs = std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .map(|d| d.as_secs())
-            .unwrap_or(0);
+        let secs = unix_secs(std::time::SystemTime::now());
         let mut aside = backups.join(format!("damaged-open-{secs}.json"));
         let mut n = 2;
         while aside.exists() {
@@ -1286,6 +1386,11 @@ pub fn path_for_log(path: &Path, home: Option<&Path>) -> String {
     path.display().to_string()
 }
 
+/// Seconds since 1970 (0 for a clock before that).
+fn unix_secs(t: std::time::SystemTime) -> u64 {
+    t.duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0)
+}
+
 /// A file extension for document content, from its first bytes.
 fn guess_ext(bytes: &[u8]) -> &'static str {
     let has = |needle: &[u8]| bytes.windows(needle.len()).any(|w| w == needle);
@@ -2079,6 +2184,135 @@ mod tests {
         let codes = [lines.next().unwrap(), lines.next().unwrap()];
         let s = store(tmp.path());
         (tmp, s, codes)
+    }
+
+    #[test]
+    fn a_restore_brings_back_the_backup_and_keeps_the_replaced_data() {
+        let tmp = tempfile::tempdir().unwrap();
+        let usb = tempfile::tempdir().unwrap();
+        let mut s = store(tmp.path());
+        s.create_vault(PW).unwrap();
+        s.write_vault(r#"{"passwords":["damals"]}"#).unwrap();
+        s.write_open(r#"{"events":[],"notes":[{"id":"damals"}]}"#).unwrap();
+        s.add_doc("doc1", b"Dokument von damals").unwrap();
+        let backup = usb.path().join("Sicherung");
+        s.backup_to(&backup).unwrap();
+        // later: other data, another password
+        s.write_vault(r#"{"passwords":["heute"]}"#).unwrap();
+        s.write_open(r#"{"events":[],"notes":[{"id":"heute"}]}"#).unwrap();
+        s.add_doc("doc2", b"Dokument von heute").unwrap();
+        s.change_password(PW, "Neues-Passwort-Lang-99").unwrap();
+        fs::write(tmp.path().join("eigene-datei.txt"), b"nicht von Orga-Neo").unwrap();
+
+        let info = s.check_backup(&backup).unwrap();
+        assert_eq!(info.docs, 1);
+        assert!(info.written.is_some());
+        let aside = s.restore_from(&backup).unwrap();
+        assert!(!s.is_unlocked(), "locked after a restore");
+        assert!(aside.starts_with(tmp.path()));
+
+        // the backup is the live data now, with the password of its day
+        assert!(matches!(s.unlock("Neues-Passwort-Lang-99"), Err(Error::WrongSecret)));
+        s.unlock(PW).unwrap();
+        assert!(s.read_vault().unwrap().contains("damals"));
+        assert!(s.read_open().unwrap().contains("damals"));
+        assert_eq!(s.read_doc("doc1").unwrap(), b"Dokument von damals");
+        assert!(s.read_doc("doc2").is_err());
+        // nothing was lost: the replaced data waits in its folder, other files stay
+        assert!(fs::read_to_string(aside.join("open.json")).unwrap().contains("heute"));
+        assert!(aside.join("docs/doc2.enc").exists() && aside.join("vault.json").exists());
+        assert!(tmp.path().join("eigene-datei.txt").exists());
+        // and the backup itself is untouched
+        assert!(fs::read_to_string(backup.join("open.json")).unwrap().contains("damals"));
+
+        // restoring the set-aside folder undoes the restore
+        s.lock();
+        let second = s.restore_from(&aside).unwrap();
+        s.unlock("Neues-Passwort-Lang-99").unwrap();
+        assert!(s.read_vault().unwrap().contains("heute"));
+        assert_eq!(s.read_doc("doc2").unwrap(), b"Dokument von heute");
+        assert!(second.join("docs/doc1.enc").exists());
+    }
+
+    #[test]
+    fn a_data_folder_of_version_0_3_restores_and_opens() {
+        let (old, _s, [recovery, _]) = old_vault();
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = store(tmp.path());
+        s.create_vault(PW).unwrap();
+        s.restore_from(old.path()).unwrap();
+        s.unlock(FIXTURE_PW).unwrap();
+        assert!(s.read_vault().unwrap().contains("alt-geheim"));
+        assert_eq!(s.read_doc("olddoc1").unwrap(), b"Dokument aus Version 0.3");
+        s.lock();
+        s.unlock_with_code(&recovery).unwrap();
+    }
+
+    #[test]
+    fn only_a_real_backup_can_be_restored() {
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = store(tmp.path());
+        s.create_vault(PW).unwrap();
+        s.write_open(r#"{"events":[]}"#).unwrap();
+        let other = tempfile::tempdir().unwrap();
+        let dir = |name: &str| {
+            let d = other.path().join(name);
+            fs::create_dir_all(&d).unwrap();
+            d
+        };
+        // the data folder itself, or something inside its data
+        assert!(matches!(s.check_backup(tmp.path()), Err(Error::BackupIsCurrent)));
+        assert!(matches!(s.check_backup(&tmp.path().join("backups")), Err(Error::BackupIsCurrent)));
+        // a folder without a vault: empty, only open data, the daily copies folder
+        assert!(matches!(s.check_backup(&dir("leer")), Err(Error::NoBackup)));
+        let only_open = dir("nur-open");
+        fs::write(only_open.join("open.json"), "{}").unwrap();
+        assert!(matches!(s.check_backup(&only_open), Err(Error::NoBackup)));
+        let daily = dir("backups");
+        fs::write(daily.join("vault-20000.json"), "{}").unwrap();
+        assert!(matches!(s.check_backup(&daily), Err(Error::NoBackup)));
+        // damaged files
+        let bad_vault = dir("kaputt");
+        fs::write(bad_vault.join("vault.json"), "{nicht json").unwrap();
+        assert!(matches!(s.check_backup(&bad_vault), Err(Error::Corrupt)));
+        let bad_open = dir("kaputt-open");
+        fs::copy(tmp.path().join("vault.json"), bad_open.join("vault.json")).unwrap();
+        fs::write(bad_open.join("open.json"), r#"{"events":{}}"#).unwrap();
+        assert!(matches!(s.check_backup(&bad_open), Err(Error::Corrupt)));
+        // a refused restore changes nothing
+        assert!(s.restore_from(&bad_open).is_err());
+        assert_eq!(s.read_open().unwrap(), r#"{"events":[]}"#);
+        let names: Vec<_> = fs::read_dir(tmp.path()).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        assert!(!names.iter().any(|n| n.starts_with("vor-wiederherstellung")), "{names:?}");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_restore_that_fails_half_way_puts_everything_back() {
+        use std::os::unix::fs::PermissionsExt;
+        let tmp = tempfile::tempdir().unwrap();
+        let usb = tempfile::tempdir().unwrap();
+        let mut s = store(tmp.path());
+        s.create_vault(PW).unwrap();
+        s.add_doc("doc1", b"eins").unwrap();
+        let backup = usb.path().join("Sicherung");
+        s.backup_to(&backup).unwrap();
+        s.write_open(r#"{"events":[],"notes":[{"id":"heute"}]}"#).unwrap();
+        let before = fs::read(tmp.path().join("vault.json")).unwrap();
+        // one file of the backup cannot be read
+        let locked = backup.join("docs/doc1.enc");
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o000)).unwrap();
+        if fs::read(&locked).is_ok() {
+            return; // running as root: the file stays readable, nothing to test
+        }
+        assert!(s.restore_from(&backup).is_err());
+        assert_eq!(fs::read(tmp.path().join("vault.json")).unwrap(), before);
+        assert!(s.read_open().unwrap().contains("heute"));
+        s.unlock(PW).unwrap();
+        assert_eq!(s.read_doc("doc1").unwrap(), b"eins");
+        let names: Vec<_> = fs::read_dir(tmp.path()).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        assert!(!names.iter().any(|n| n.starts_with("vor-wiederherstellung")), "{names:?}");
+        fs::set_permissions(&locked, fs::Permissions::from_mode(0o600)).unwrap();
     }
 
     #[test]
