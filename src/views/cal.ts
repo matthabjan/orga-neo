@@ -1,7 +1,7 @@
 // Termine: month view, day panel, categories, appointment form.
 
 import { ic } from "../icons";
-import { BDAY_CAT, CAT_COLORS, Ev, Repeat, addDays, ageOn, fmt, newId, occurrences, parseYmd, relDay, startOfDay, ymd } from "../model";
+import { BDAY_CAT, CAT_COLORS, Ev, Repeat, addDays, ageOn, fmt, newId, occurrences, parseYmd, relDay, startOfDay, uniqueDays, ymd } from "../model";
 import { S, act, choiceDialog, closeDialog, confirmDialog, esc, form, go, openDialog, render, saveOpen, toast, offerUndo, undoToast } from "../state";
 
 const WD = ["Mo", "Di", "Mi", "Do", "Fr", "Sa", "So"];
@@ -161,7 +161,7 @@ act("delete-event", async (el) => {
 
 /** Delete one repetition: it is listed in `skip`. */
 function skipOne(e: Ev, day: string) {
-  e.skip = [...new Set([...(e.skip ?? []), day])].sort();
+  e.skip = uniqueDays([...(e.skip ?? []), day]);
   saveOpen();
   closeDialog();
   render();

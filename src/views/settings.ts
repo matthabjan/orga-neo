@@ -2,8 +2,8 @@
 
 import type { Codes } from "../backend";
 import { ic } from "../icons";
-import { parseIcs, parsePasswordCsv, parseVcf, noteFromFile, notesToMarkdown, toIcs, toPasswordCsv, toVcf } from "../io";
-import { ALL_AREAS, AreaId, BDAY_CAT, CAT_COLORS, Scheme, Settings, TextSize, daysSinceBackup, fmt, newId, parseYmd, ymd } from "../model";
+import { readIcs, parsePasswordCsv, parseVcf, noteFromFile, notesToMarkdown, toIcs, toPasswordCsv, toVcf } from "../io";
+import { ALL_AREAS, AreaId, BDAY_CAT, CAT_COLORS, Ev, Scheme, Settings, TextSize, daysSinceBackup, fmt, newId, parseYmd, ymd } from "../model";
 import { addSampleOpen, addSampleVault } from "../sample";
 import { AREAS, S, act, appName, applySettings, closeDialog, confirmDialog, errorText, esc, flushOpen, form, go, openDialog, pickTextFiles, render, saveOpen, saveVault, toast, toastError } from "../state";
 import { exportItems } from "./docs";
@@ -359,16 +359,41 @@ act("print-codes", () => {
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;
 
+const sameEvent = (a: Ev, b: Ev) => a.title === b.title && a.date === b.date && a.time === b.time;
+
+/** Imported appointments not there yet (same title, date and time), and how many were. */
+export function newEvents(existing: Ev[], imported: Ev[]): { added: Ev[]; known: number } {
+  const added: Ev[] = [];
+  for (const e of imported) if (!existing.some((x) => sameEvent(x, e)) && !added.some((x) => sameEvent(x, e))) added.push(e);
+  return { added, known: imported.length - added.length };
+}
+
+/** The notice after importing appointments. */
+export function icsReport(added: number, known: number, inexact: Ev[]): string {
+  const parts = [`${plural(added, "Termin", "Termine")} importiert.`];
+  if (known) parts.push(`${plural(known, "Termin war", "Termine waren")} schon vorhanden und ${known === 1 ? "wurde" : "wurden"} übersprungen.`);
+  if (inexact.length) {
+    const names = inexact.slice(0, 3).map((e) => `„${e.title}“`).join(", ");
+    parts.push(
+      `Bei ${plural(inexact.length, "Termin", "Terminen")} ließ sich die Wiederholung nicht genau übernehmen (zum Beispiel „alle zwei Wochen“ oder „jeden zweiten Dienstag“): ${names}${inexact.length > 3 ? " und weitere" : ""}. Bitte prüfen Sie ${inexact.length === 1 ? "diesen Termin" : "diese Termine"} im Kalender.`,
+    );
+  }
+  return parts.join(" ");
+}
+
 act("import", async (el) => {
   const type = el.dataset.type!;
   try {
     if (type === "ics") {
       const cat = S.data.settings.categories.find((c) => c.id !== BDAY_CAT)!.id;
-      const list = (await pickTextFiles(".ics,text/calendar", true)).flatMap((f) => parseIcs(f.text, cat));
-      if (!list.length) return toast("Keine Termine in der Datei gefunden.");
-      S.data.events.push(...list);
+      const read = (await pickTextFiles(".ics,text/calendar", true)).map((f) => readIcs(f.text, cat));
+      const { added, known } = newEvents(S.data.events, read.flatMap((r) => r.events));
+      if (!added.length && !known) return toast("Keine Termine in der Datei gefunden.");
+      S.data.events.push(...added);
       saveOpen();
-      toast(plural(list.length, "Termin", "Termine") + " importiert.");
+      render();
+      const inexact = read.flatMap((r) => r.inexact).filter((e) => added.includes(e));
+      toast(icsReport(added.length, known, inexact), { error: inexact.length > 0 });
     } else if (type === "vcf") {
       const list = (await pickTextFiles(".vcf,text/vcard", true)).flatMap((f) => parseVcf(f.text));
       if (!list.length) return toast("Keine Kontakte in der Datei gefunden.");

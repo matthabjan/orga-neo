@@ -438,3 +438,6 @@ export function putBack<T extends { id: string }>(list: T[], item: T, index: num
   out.splice(Math.min(Math.max(index, 0), out.length), 0, item);
   return out;
 }
+
+/** yyyy-mm-dd strings once each, in order (for Ev.skip). */
+export const uniqueDays = (days: string[]): string[] => [...new Set(days)].sort();
