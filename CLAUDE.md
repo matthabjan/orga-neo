@@ -22,7 +22,7 @@ People share one data folder between PCs running different versions. So:
 npm install
 npm run dev                 # UI only, browser at localhost:1420 (localStorage stand-in, NOT encrypted)
 npm run tauri dev           # real desktop app (ORGA_NEO_DIR=<throwaway folder> to keep real data out)
-npm run build               # tsc --noEmit (strict, noUnused*) + vite build — this is the type check
+npm run build               # tsc --noEmit (strict, noUnused*) + vite build + scripts/check-assets.mjs — this is the type check
 npm run lint                # ESLint 9, recommended JS + typescript-eslint rules (eslint.config.js)
 npm test                    # vitest, all src/*.test.ts (DOM tests use happy-dom via a file comment)
 npx vitest run -t "iCalendar"            # single test/describe by name
@@ -65,6 +65,8 @@ Dependabot / `cargo audit`: the `glib` < 0.20 notice (`VariantStrIter` unsoundne
 **Adding a storage operation touches four places:** the `Store` method in `core/src/lib.rs`, a command in `src-tauri/src/lib.rs` *and* its entry in `generate_handler![...]`, the `Backend` interface plus *both* implementations in `backend.ts`. New Tauri window APIs may also need a permission in `src-tauri/capabilities/default.json`; the CSP is in `tauri.conf.json`.
 
 **Errors cross the boundary as string codes.** `orga_core::Error`'s `Display` strings (`wrong_secret`, `locked`, `weak_password`, `corrupt`, `no_data`, `no_backup`, `backup_is_current`, `io: …`), bridge codes like `dir_fixed`, and UI codes like `save_failed` are mapped to German messages in `errorText()` in `src/state.ts`. The browser stand-in throws the same codes. Add a mapping there when introducing a new code.
+
+**Built files start with a fixed comment.** Tauri serves the app's files with a type guessed from their first bytes (`infer`) before the extension. 0.5.0 shipped a stylesheet with "ustar" (from `--mustard`) at byte 257, the tar signature, so Tauri sent it as `application/x-tar` and the installed app showed no styles (fine in the browser and in `npm run dev`). `vite.config.ts` therefore prepends `ASSET_HEAD` (`scripts/asset-head.mjs`, > 262 bytes) to every built `.js`/`.css`, and `scripts/check-assets.mjs` fails `npm run build` (and so `tauri build`) without it. Don't remove either.
 
 ### Two data blobs
 
