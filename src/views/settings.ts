@@ -151,7 +151,7 @@ export function settingInput(el: HTMLInputElement | HTMLSelectElement) {
 }
 
 /** Print the recovery sheet (page 1) and the family's emergency key (page 2). */
-export function printCodes(codes: Codes) {
+function printCodes(codes: Codes) {
   const s = S.data.settings;
   const page = (title: string, who: string, code: string, text: string) => `<section class="sheet-page">
     <p class="sp-brand">${esc(appName())}</p><p class="sp-tag">${esc(s.tagline)}</p>

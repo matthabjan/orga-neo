@@ -40,7 +40,7 @@ export interface FoundDoc {
 }
 
 /** Largest document, as in the desktop app (MAX_DOC_SIZE). */
-export const MAX_DOC_BYTES = 50 * 1024 * 1024;
+const MAX_DOC_BYTES = 50 * 1024 * 1024;
 
 export interface Status {
   initialized: boolean;

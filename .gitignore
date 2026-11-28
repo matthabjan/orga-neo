@@ -4,3 +4,9 @@ target/
 src-tauri/gen/
 *.log
 .DS_Store
+.eslintcache
+coverage/
+Thumbs.db
+.env
+.env.*
+.claude/settings.local.json

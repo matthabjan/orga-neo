@@ -123,7 +123,7 @@ async function writeOpen(gen: number) {
  * True while open data must not be written: it could not be read at start
  * (the empty stand-in would overwrite it), or a restore is replacing it.
  */
-export function savesBlocked(): boolean {
+function savesBlocked(): boolean {
   return S.view === "loadfail" || S.restoring;
 }
 
@@ -187,7 +187,6 @@ export function errorText(err: unknown): string {
     backup_is_current: "Das ist Ihr aktueller Datenordner und keine Sicherung.",
     save_failed: "Speichern hat nicht geklappt. Ihre Änderung ist noch nicht gesichert. Bitte versuchen Sie es noch einmal.",
     locked: "Bitte zuerst mit dem Master-Passwort öffnen.",
-    too_large: "Das Dokument ist größer als 50 MB.",
     corrupt: "Die Datei ist beschädigt und kann nicht gelesen werden.",
     not_initialized: "Orga-Neo ist noch nicht eingerichtet.",
     same_folder: "Das ist bereits der aktuelle Speicherort.",

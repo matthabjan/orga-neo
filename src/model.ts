@@ -146,9 +146,9 @@ export const CAT_COLORS: Record<string, { name: string; c: string; t: string; in
 
 export const BDAY_CAT = "bday";
 
-export const DEFAULT_FOLDERS = ["Ausweise", "Gesundheit", "Versicherungen", "Bank & Rente", "Haus & Wohnen", "Sonstiges"];
+const DEFAULT_FOLDERS = ["Ausweise", "Gesundheit", "Versicherungen", "Bank & Rente", "Haus & Wohnen", "Sonstiges"];
 
-export const defaultFolders = (): DocFolder[] =>
+const defaultFolders = (): DocFolder[] =>
   DEFAULT_FOLDERS.map((name, i) => ({ id: "f" + (i + 1), name, parent: "" }));
 
 /** "Versicherungen › Kfz" */
@@ -174,7 +174,7 @@ export const daysSinceBackup = (s: Settings, now: Date) =>
 
 export const ALL_AREAS: AreaId[] = ["cal", "addr", "notes", "docs", "pw"];
 
-export function defaultSettings(): Settings {
+function defaultSettings(): Settings {
   return {
     appName: "Orga-Neo",
     tagline: "Der Organizer von heute.",
@@ -291,7 +291,7 @@ function clampDay(year: number, month: number, day: number): Date {
   return new Date(year, month, Math.min(day, last));
 }
 
-export function birthdayEvent(c: Contact): Ev {
+function birthdayEvent(c: Contact): Ev {
   return {
     id: "b-" + c.id,
     title: "Geburtstag " + c.name,
