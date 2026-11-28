@@ -100,6 +100,18 @@ pub struct AddedFiles {
     pub too_large: Vec<PathBuf>,
 }
 
+/// A document file in docs/ that the document list does not know, found by
+/// `Store::unlisted_docs`.
+#[derive(Debug, Serialize, PartialEq)]
+pub struct FoundDoc {
+    pub id: String,
+    /// Size of the decrypted content.
+    pub size: u64,
+    /// File type guessed from the content ("pdf", "jpg", …, "bin"): the
+    /// encrypted file does not carry its name.
+    pub ext: &'static str,
+}
+
 /// One file stored as a document.
 #[derive(Debug)]
 pub struct AddedFile {
@@ -721,6 +733,38 @@ impl Store {
         Ok(out)
     }
 
+    /// Document files in docs/ whose id is not in `known` (the ids of every
+    /// listed document, also those in the Papierkorb), e.g. left behind when
+    /// a batch stopped half-way. Only files this vault's key opens and that
+    /// have not changed for `min_age` are returned: another PC may just have
+    /// written one whose list has not arrived yet. Nothing is deleted.
+    pub fn unlisted_docs(&self, known: &std::collections::HashSet<String>, min_age: std::time::Duration) -> Result<Vec<FoundDoc>> {
+        self.key.as_ref().ok_or(Error::Locked)?;
+        let entries = match fs::read_dir(self.dir.join("docs")) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(e.into()),
+        };
+        let now = std::time::SystemTime::now();
+        let mut found = Vec::new();
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let Some(id) = name.to_str().and_then(|n| n.strip_suffix(".enc")) else { continue };
+            if known.contains(id) || self.doc_path(id).is_err() {
+                continue;
+            }
+            let settled = entry.metadata().and_then(|m| m.modified()).is_ok_and(|t| now.duration_since(t).unwrap_or_default() >= min_age);
+            if !settled {
+                continue;
+            }
+            // Anything this key cannot open (another vault, damage) is left alone.
+            let Ok(bytes) = self.read_doc(id) else { continue };
+            found.push(FoundDoc { id: id.to_string(), size: bytes.len() as u64, ext: guess_ext(&bytes) });
+        }
+        found.sort_by(|a, b| a.id.cmp(&b.id));
+        Ok(found)
+    }
+
     pub fn read_doc(&self, id: &str) -> Result<Vec<u8>> {
         let key = self.key.as_ref().ok_or(Error::Locked)?;
         let raw = fs::read(self.doc_path(id)?)?;
@@ -1242,6 +1286,34 @@ pub fn path_for_log(path: &Path, home: Option<&Path>) -> String {
     path.display().to_string()
 }
 
+/// A file extension for document content, from its first bytes.
+fn guess_ext(bytes: &[u8]) -> &'static str {
+    let has = |needle: &[u8]| bytes.windows(needle.len()).any(|w| w == needle);
+    if bytes.starts_with(b"%PDF") {
+        "pdf"
+    } else if bytes.starts_with(b"\x89PNG") {
+        "png"
+    } else if bytes.starts_with(&[0xFF, 0xD8, 0xFF]) {
+        "jpg"
+    } else if bytes.starts_with(b"GIF8") {
+        "gif"
+    } else if bytes.starts_with(b"PK\x03\x04") {
+        if has(b"word/") {
+            "docx"
+        } else if has(b"xl/") {
+            "xlsx"
+        } else if has(b"ppt/") {
+            "pptx"
+        } else {
+            "zip"
+        }
+    } else if !bytes.contains(&0) && std::str::from_utf8(bytes).is_ok() {
+        "txt"
+    } else {
+        "bin"
+    }
+}
+
 /// The day number of a daily copy of open.json (`open-<day>.json`), with its path.
 fn open_backup_day(path: &Path) -> Option<(u64, PathBuf)> {
     let name = path.file_name()?.to_str()?;
@@ -1402,6 +1474,59 @@ mod tests {
         s.create_vault(PW).unwrap();
         let r = s.add_files(vec![tmp.path().join("fehlt.pdf")], 100, || "x".into());
         assert!(matches!(r, Err(Error::Io(_))));
+    }
+
+    #[test]
+    fn unlisted_documents_are_found_but_never_touched() {
+        use std::collections::HashSet;
+        use std::time::Duration;
+        let tmp = tempfile::tempdir().unwrap();
+        let mut s = store(tmp.path());
+        s.create_vault(PW).unwrap();
+        s.add_doc("listed", b"%PDF-1.4 bekannt").unwrap();
+        s.add_doc("lost1", b"%PDF-1.4 verloren").unwrap();
+        s.add_doc("lost2", b"Einkaufsliste").unwrap();
+        // a file of another vault, damage, a half-written save, a stray name
+        let other = tempfile::tempdir().unwrap();
+        let mut o = store(other.path());
+        o.create_vault(PW).unwrap();
+        o.add_doc("fremd", b"fremd").unwrap();
+        fs::copy(other.path().join("docs/fremd.enc"), tmp.path().join("docs/fremd.enc")).unwrap();
+        fs::write(tmp.path().join("docs/kaputt.enc"), b"ONEO1 kaputt").unwrap();
+        fs::write(tmp.path().join("docs/lost3.tmp"), b"halb").unwrap();
+        fs::write(tmp.path().join("docs/Gross.enc"), b"x").unwrap();
+        let before: Vec<_> = fs::read_dir(tmp.path().join("docs")).unwrap().map(|e| e.unwrap().file_name()).collect();
+
+        let known: HashSet<String> = ["listed".to_string()].into();
+        let found = s.unlisted_docs(&known, Duration::ZERO).unwrap();
+        assert_eq!(
+            found,
+            [FoundDoc { id: "lost1".into(), size: 17, ext: "pdf" }, FoundDoc { id: "lost2".into(), size: 13, ext: "txt" }]
+        );
+        // just written: maybe another PC's, whose list is still on its way
+        assert!(s.unlisted_docs(&known, Duration::from_secs(3600)).unwrap().is_empty());
+        // nothing was deleted or changed
+        let after: Vec<_> = fs::read_dir(tmp.path().join("docs")).unwrap().map(|e| e.unwrap().file_name()).collect();
+        assert_eq!(before.len(), after.len());
+        // locked: no answer; no docs folder: nothing found
+        s.lock();
+        assert!(matches!(s.unlisted_docs(&known, Duration::ZERO), Err(Error::Locked)));
+        let empty = tempfile::tempdir().unwrap();
+        let mut e = store(empty.path());
+        e.create_vault(PW).unwrap();
+        assert!(e.unlisted_docs(&known, Duration::ZERO).unwrap().is_empty());
+    }
+
+    #[test]
+    fn found_documents_get_a_type_from_their_content() {
+        assert_eq!(guess_ext(b"%PDF-1.7"), "pdf");
+        assert_eq!(guess_ext(b"\x89PNG\r\n"), "png");
+        assert_eq!(guess_ext(&[0xFF, 0xD8, 0xFF, 0xE0]), "jpg");
+        assert_eq!(guess_ext(b"PK\x03\x04....word/document.xml"), "docx");
+        assert_eq!(guess_ext(b"PK\x03\x04....xl/workbook.xml"), "xlsx");
+        assert_eq!(guess_ext(b"PK\x03\x04...."), "zip");
+        assert_eq!(guess_ext("Grüße".as_bytes()), "txt");
+        assert_eq!(guess_ext(&[0, 1, 2, 0xFE]), "bin");
     }
 
     #[test]

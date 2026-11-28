@@ -2,7 +2,7 @@
 // On disk every document is one encrypted file; folders exist only in the app.
 // Deleted documents wait TRASH_DAYS days in the Papierkorb before their file goes.
 
-import type { AddResult } from "../backend";
+import type { AddResult, FoundDoc } from "../backend";
 import { ic } from "../icons";
 import { DocFolder, DocMeta, TRASH_DAYS, daysSinceBackup, expiredDocs, fmt, folderPath, newId, parseYmd, purgeDay, ymd } from "../model";
 import type { Sheet } from "../office";
@@ -367,6 +367,67 @@ async function purge(list: DocMeta[]): Promise<number> {
   }
   return gone.size;
 }
+
+// ---------- document files missing from the list ----------
+
+export const FOUND_FOLDER = "Wiedergefundene Dokumente";
+const FOUND_TITLE = "Wiedergefundenes Dokument";
+
+/** Found after this unlock and waiting for the user's answer. */
+let pendingFound: FoundDoc[] = [];
+/** Answered "Jetzt nicht" since the app started: not asked again until a restart. */
+const notNow = new Set<string>();
+
+/** After unlocking: offer to list again document files the list does not know. Never deletes. */
+export async function offerUnlisted() {
+  if (!S.vault) return;
+  let found: FoundDoc[];
+  try {
+    found = await S.backend.docsUnlisted(S.vault.docs.map((d) => d.id));
+  } catch (e) {
+    // only a help: it must not disturb the unlock
+    return S.backend.logError(`Looking for unlisted documents failed: ${errorText(e)}`);
+  }
+  pendingFound = found.filter((f) => !notNow.has(f.id));
+  if (!pendingFound.length) return;
+  const one = pendingFound.length === 1;
+  openDialog(`<div class="dh"><h2 id="dlg-title">${one ? "Ein Dokument wiedergefunden" : `${pendingFound.length} Dokumente wiedergefunden`}</h2></div>
+    <div class="db"><p>In Ihrem Datenordner ${one ? "liegt ein verschlüsseltes Dokument, das" : `liegen ${pendingFound.length} verschlüsselte Dokumente, die`} in Ihrer Liste fehlen. Das kann nach einer Störung beim Ablegen passieren.</p>
+      <p>Orga-Neo kann ${one ? "es" : "sie"} im Ordner „${FOUND_FOLDER}“ wieder aufführen. Die ursprünglichen Namen sind nicht bekannt; Sie können ${one ? "es" : "sie"} danach umbenennen.</p>
+      <p class="hint-line">Verwenden Sie Orga-Neo auch auf einem anderen Computer? Dann wählen Sie besser „Jetzt nicht“, bis dort alles fertig übertragen ist. Gelöscht wird in keinem Fall etwas.</p></div>
+    <div class="df"><button type="button" class="btn ghost" data-act="found-later">Jetzt nicht</button><button type="button" class="btn pri" style="--accent:var(--blue)" data-act="found-add">Wieder aufführen</button></div>`);
+}
+
+/** List found document files again, in their own folder, under their existing ids. */
+export async function addFound(found: FoundDoc[]) {
+  const v = S.vault;
+  if (!v || !found.length) return;
+  let folder = v.folders.find((f) => f.name === FOUND_FOLDER && !f.parent);
+  if (!folder) v.folders.push((folder = { id: newId(), name: FOUND_FOLDER, parent: "" }));
+  const listed = new Set(v.docs.map((d) => d.id));
+  let n = v.docs.filter((d) => d.title.startsWith(FOUND_TITLE)).length;
+  for (const f of found) {
+    if (listed.has(f.id)) continue;
+    const title = `${FOUND_TITLE} ${++n}`;
+    v.docs.push({ id: f.id, title, folder: folder.id, file: `${title}.${f.ext}`, size: f.size, date: ymd(new Date()) });
+  }
+  await saveVault();
+  S.docFolder = folder.id;
+}
+
+act("found-add", async () => {
+  const found = pendingFound;
+  pendingFound = [];
+  closeDialog();
+  await addFound(found);
+  go("docs");
+  toast(found.length === 1 ? `Das Dokument steht jetzt in „${FOUND_FOLDER}“.` : `Die ${found.length} Dokumente stehen jetzt in „${FOUND_FOLDER}“.`);
+});
+act("found-later", () => {
+  for (const f of pendingFound) notNow.add(f.id);
+  pendingFound = [];
+  closeDialog();
+});
 
 /** After unlocking: remove documents that have been in the Papierkorb long enough. */
 export async function purgeExpired() {

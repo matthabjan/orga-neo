@@ -557,6 +557,15 @@ fn doc_read(state: State<AppState>, id: String) -> CmdResult<Response> {
     Ok(Response::new(bytes))
 }
 
+/// Document files in docs/ that the list (`known`: every listed id) does not
+/// have, readable with this vault's key and unchanged for an hour. Nothing
+/// is deleted; the UI offers to list them again.
+#[tauri::command(async)]
+fn docs_unlisted(state: State<AppState>, known: Vec<String>) -> CmdResult<Vec<orga_core::FoundDoc>> {
+    let known: std::collections::HashSet<String> = known.into_iter().collect();
+    state.0.lock().unwrap().unlisted_docs(&known, std::time::Duration::from_secs(3600)).map_err(e)
+}
+
 #[tauri::command]
 fn doc_delete(state: State<AppState>, id: String) -> CmdResult<()> {
     state.0.lock().unwrap().delete_doc(&id).map_err(e)
@@ -909,6 +918,7 @@ pub fn run() {
             clipboard_copy_secret,
             doc_pick_and_add,
             doc_add_dropped,
+            docs_unlisted,
             doc_read,
             doc_delete,
             doc_export,

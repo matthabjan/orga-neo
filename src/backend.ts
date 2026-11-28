@@ -22,6 +22,14 @@ export interface AddResult {
 
 const nothingAdded = (): AddResult => ({ added: [], tooLarge: [] });
 
+/** A document file in the data folder that the document list does not know. */
+export interface FoundDoc {
+  id: string;
+  size: number;
+  /** File type guessed from the content, e.g. "pdf"; "bin" when unknown. */
+  ext: string;
+}
+
 /** Largest document, as in the desktop app (MAX_DOC_SIZE). */
 export const MAX_DOC_BYTES = 50 * 1024 * 1024;
 
@@ -85,6 +93,8 @@ export interface Backend {
   addDroppedDocs(): Promise<AddResult>;
   docRead(id: string): Promise<Uint8Array>;
   docDelete(id: string): Promise<void>;
+  /** Document files not in the list (`known`: all listed ids, also those in the Papierkorb) that this vault opens. Never deletes. */
+  docsUnlisted(known: string[]): Promise<FoundDoc[]>;
   /** Save a decrypted copy. Resolves false when the user cancels. */
   docExport(id: string, fileName: string): Promise<boolean>;
   /** Move the original files of just-added documents to the recycle bin, each only if its encrypted copy matches. Resolves how many were moved. */
@@ -158,6 +168,7 @@ async function tauriBackend(): Promise<Backend> {
       return new Uint8Array(await invoke<ArrayBuffer>("doc_read", { id }));
     },
     docDelete: (id) => invoke("doc_delete", { id }),
+    docsUnlisted: (known) => invoke("docs_unlisted", { known }),
     docExport: (id, fileName) => invoke("doc_export", { id, fileName }),
     async docExportAll(items) {
       return (await invoke<number | null>("doc_export_all", { items })) ?? -1;
@@ -358,6 +369,11 @@ function browserBackend(): Backend {
       const d = docs.get(id);
       if (!d) throw "io: Dokument nur in dieser Browser-Sitzung verfügbar";
       return d;
+    },
+    async docsUnlisted(known) {
+      need();
+      const listed = new Set(known);
+      return [...docs].filter(([id]) => !listed.has(id)).map(([id, bytes]) => ({ id, size: bytes.length, ext: "bin" }));
     },
     async docDelete(id) {
       docs.delete(id);

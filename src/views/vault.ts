@@ -4,7 +4,7 @@ import { ic } from "../icons";
 import { AreaId, normalizeVault } from "../model";
 import type { VaultWarning } from "../backend";
 import { AREAS, S, act, closeDialog, errorText, form, openDialog, render, toast } from "../state";
-import { purgeExpired } from "./docs";
+import { offerUnlisted, purgeExpired } from "./docs";
 
 let useCode = false;
 
@@ -76,6 +76,8 @@ form("unlock", async (v, f) => {
     render();
     if (viaCode) toast("Geöffnet. Legen Sie in den Einstellungen ein neues Master-Passwort fest.");
     if (warning) showVaultWarning(warning);
+    // Not on top of a warning: then the next unlock asks.
+    else await offerUnlisted();
   } catch (e) {
     btn.disabled = false;
     err.textContent = useCode && e === "wrong_secret" ? "Dieser Code stimmt nicht. Bitte prüfen Sie jede Stelle." : errorText(e);
