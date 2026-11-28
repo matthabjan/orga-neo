@@ -7,6 +7,8 @@
   --ink-2:#4A5864;
   --line:#D3DADB;
   --line-2:#E6EBEB;
+  /* Borders of fields to type in: at least 3:1 on white, page and paper (WCAG 1.4.11). */
+  --line-input:#7D898F;
   --green:#1D6A54;  --green-t:#E3F0EB;
   --blue:#22539C;   --blue-t:#E4ECF7;
   --plum:#83346A;   --plum-t:#F4E6EF;
@@ -30,7 +32,7 @@
 html,body{margin:0;height:100%}
 body{font-size:var(--t);font-family:"Atkinson","Segoe UI",system-ui,sans-serif;background:var(--page);color:var(--ink);line-height:1.45;-webkit-font-smoothing:antialiased}
 button,input,select,textarea{font:inherit;color:inherit}
-:focus-visible{outline:4px solid var(--focus);outline-offset:2px;border-radius:10px}
+:focus-visible{outline:4px solid var(--focus);outline-offset:2px;border-radius:10px;box-shadow:0 0 0 2px var(--ink)} /* dark inner line: the yellow alone is 1.9:1 on white */
 .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0)}
 svg.i{width:1.25em;height:1.25em;flex:none;stroke:currentColor;fill:none;stroke-width:1.9;stroke-linecap:round;stroke-linejoin:round}
 
@@ -74,8 +76,8 @@ svg.i{width:1.25em;height:1.25em;flex:none;stroke:currentColor;fill:none;stroke-
 
 .search{position:relative;max-width:34rem;width:100%}
 .search .i{position:absolute;left:1.05rem;top:50%;transform:translateY(-50%);color:var(--ink-2)}
-.search input{width:100%;min-height:3rem;padding:.6rem 1rem .6rem 3.1rem;border:2px solid var(--line);border-radius:14px;background:#fff}
-.search input:focus{border-color:var(--ink-2);outline:none;box-shadow:0 0 0 4px var(--focus)}
+.search input{width:100%;min-height:3rem;padding:.6rem 1rem .6rem 3.1rem;border:2px solid var(--line-input);border-radius:14px;background:#fff}
+.search input:focus{border-color:var(--ink);outline:none;box-shadow:0 0 0 4px var(--focus)}
 
 /* ---------- overview ---------- */
 .today{display:flex;align-items:flex-end;justify-content:space-between;gap:2rem;flex-wrap:wrap;padding-bottom:2rem;border-bottom:2px solid var(--line-2);margin-bottom:2rem}
@@ -183,10 +185,13 @@ dialog::backdrop{background:rgba(22,34,43,.5)}
 .field{margin-bottom:1.15rem}
 .field>label,.field>.lb{display:block;font-weight:700;margin-bottom:.4rem;font-size:calc(.95 * var(--t))}
 .field .hint{color:var(--ink-2);font-size:max(12.5px, calc(.88 * var(--t)));margin-top:.3rem}
-.inp{width:100%;min-height:2.9rem;padding:.55rem .9rem;border:2px solid var(--line);border-radius:12px;background:#fff}
-.inp:focus{outline:none;border-color:var(--ink-2);box-shadow:0 0 0 4px var(--focus)}
+.inp{width:100%;min-height:2.9rem;padding:.55rem .9rem;border:2px solid var(--line-input);border-radius:12px;background:#fff}
+.inp:focus{outline:none;border-color:var(--ink);box-shadow:0 0 0 4px var(--focus)}
 .two{display:grid;grid-template-columns:1fr 1fr;gap:1rem}
 .val{display:flex;align-items:center;gap:.6rem;min-height:3.1rem;padding:.35rem .4rem .35rem 1rem;border-radius:12px;background:#F3F6F6}
+/* a .val holding a field to type in (the password in its dialog) gets a field's border and focus */
+.val:has(> input){border:2px solid var(--line-input);background:#fff}
+.val:has(> input:focus){border-color:var(--ink);box-shadow:0 0 0 4px var(--focus)}
 .val .v{flex:1;font-size:calc(1.12 * var(--t));word-break:break-all}
 .val .v.secret{letter-spacing:.12em}
 .val .btn{min-height:2.6rem;padding:.3rem .9rem;font-size:calc(.92 * var(--t))}

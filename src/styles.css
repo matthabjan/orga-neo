@@ -21,7 +21,7 @@
   --ink: #000; --ink-2: #1F1F1F; --line: #000; --line-2: #6B6B6B; --page: #fff;
   --plum: #5C0F45; --petrol: #003F52; --mustard: #4A3600; --blue: #0B2F6B; --green: #00402F; --slate: #000;
   --plum-t: #fff; --petrol-t: #fff; --mustard-t: #fff; --blue-t: #fff; --green-t: #fff; --slate-t: #fff;
-  --paper: #fff; --paper-line: #6B6B6B; --focus: #FFB000;
+  --paper: #fff; --paper-line: #6B6B6B; --focus: #FFB000; --line-input: #000;
 }
 :root[data-scheme="kontrast"] .av, :root[data-scheme="kontrast"] .dbox, :root[data-scheme="kontrast"] .bd-ic,
 :root[data-scheme="kontrast"] .pinnote, :root[data-scheme="kontrast"] .dayp, :root[data-scheme="kontrast"] .val,
