@@ -12,12 +12,33 @@ import { noteInput, vNotes } from "./views/notes";
 import { vPasswords } from "./views/passwords";
 import { checkReminders, initReminders } from "./views/reminders";
 import { settingInput, vSettings } from "./views/settings";
+import { FocusMark, autofocusTag, markFocus, restoreFocus } from "./focus";
 import { showReloadNote, vLoadFailed, vMissing } from "./views/datadir";
 import { vSetup } from "./views/setup";
 import { scheduleUpdateCheck } from "./views/update";
 import { lockVault, vGate, vaultLocked } from "./views/vault";
 
 const root = document.getElementById("root")!;
+
+// Where keyboard focus last was in the page (not in a dialog), and on which view.
+let lastMark: FocusMark | null = null;
+let markView = S.view;
+document.addEventListener("focusin", () => {
+  const m = markFocus(root);
+  if (m) [lastMark, markView] = [m, S.view];
+});
+// A dialog hands focus back to the element that opened it; when a redraw
+// replaced that element meanwhile, focus would fall to the page.
+document.addEventListener(
+  "close",
+  (e) => {
+    if (!(e.target instanceof HTMLDialogElement) || document.querySelector("dialog[open]")) return;
+    setTimeout(() => {
+      if (!root.contains(document.activeElement) && markView === S.view) restoreFocus(root, lastMark);
+    });
+  },
+  true,
+);
 
 setRender(() => {
   const v = S.view;
@@ -45,9 +66,20 @@ setRender(() => {
   else if (v === "settings") inner = vSettings();
   else if (area!.locked && !S.vault) inner = vGate(v);
   else inner = { cal: vCal, addr: vContacts, notes: vNotes, docs: vDocs, pw: vPasswords }[v]();
+  // Same view: focus stays on the same button (or the one that took its place),
+  // unless the redraw brought a new field to type in (e.g. the code on the gate).
+  const mark = markView === v ? markFocus(root) : null;
+  const autoBefore = autofocusTag(root);
   root.innerHTML = shell(inner);
-  if (!document.querySelector("dialog[open]")) root.querySelector<HTMLElement>("[autofocus]")?.focus();
+  if (!document.querySelector("dialog[open]")) focusAfterRedraw(mark, autoBefore);
 });
+
+/** A new field to type in wins; else focus returns to where it was; else the page's autofocus. */
+function focusAfterRedraw(mark: FocusMark | null, autoBefore: string) {
+  const auto = root.querySelector<HTMLElement>("[autofocus]");
+  if (auto && autofocusTag(root) !== autoBefore) auto.focus();
+  else if (!restoreFocus(root, mark)) auto?.focus();
+}
 
 act("close", () => closeDialog());
 
