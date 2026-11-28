@@ -31,7 +31,9 @@ Taken with the built-in sample data ("Mit Beispieldaten starten").
   program as a read-only copy. After adding, the app offers to move the
   original to the Windows recycle bin. Deleted documents stay 30 days in a
   Papierkorb
-- **Passwörter**: encrypted, with a generator for readable passphrases
+- **Passwörter**: encrypted, with a generator for strong random passwords;
+  a copied password leaves the clipboard after a minute and stays out of the
+  Windows clipboard history
 - **Anpassen**: name, greeting, text size, colour scheme (colourful, calm,
   high contrast), which tiles appear on the start page and in what order
 - **Import / export**: `.ics`, `.vcf`, `.csv` (Edge, Chrome, Bitwarden,
@@ -73,16 +75,23 @@ vault locks, when the app closes and at the next start; a file another program
 still holds open is removed on the next try.
 
 Outside the data folder the app keeps two small files: `settings.json` with a
-chosen data folder (in `%APPDATA%\io.github.matthabjan.organeo`), and a log
+chosen data folder and, per data folder, the vault's random id and write
+counter seen last (in `%APPDATA%\io.github.matthabjan.organeo`), and a log
 file for help from a distance (in `%LOCALAPPDATA%\io.github.matthabjan.organeo\logs`,
 at most 1 MB, three old copies kept). The log never contains passwords, names
 or contents.
 
 A random 256-bit key encrypts the vault and every document with
-XChaCha20-Poly1305. That key is stored three times, each copy wrapped with a
-key derived by Argon2id from a different secret: the master password, the
-recovery code on the owner's printed sheet, and the emergency code for a family
-member. Without one of the three, the vault cannot be opened.
+XChaCha20-Poly1305. The master password unlocks it through a key derived with
+Argon2id. The recovery code on the owner's printed sheet and the emergency code
+for a family member (each also through Argon2id) unlock an X25519 key, and the
+vault key is sealed to that key's public half. So changing the master password
+also replaces the vault key, and an old copy of the data folder opened with the
+old password cannot read anything saved afterwards, while the printed codes keep
+working. Without the password or one of the codes, the vault cannot be opened.
+Changing the password asks for the current password (or a code), and the app
+warns when the vault looks older than the last time it was opened on this
+computer.
 
 ## Project layout
 

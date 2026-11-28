@@ -29,7 +29,7 @@ export function vNotes(): string {
         <div class="det-f"><button class="btn sec" data-act="pin-note" data-id="${esc(n.id)}">${ic("tack")}${n.pin ? "Nicht mehr anheften" : "Auf der Startseite anheften"}</button><button class="btn ghost" data-act="delete-note" data-id="${esc(n.id)}">Löschen</button></div>
       </article>` : ""}</div>`
     : `<div class="blank">${ic("note")}<h2>Noch keine Notizen</h2><p>Einkaufsliste, Fragen an den Arzt, Zählerstände: alles, was Sie sich merken möchten.</p><button class="btn pri big" data-act="new-note">${ic("plus")}Erste Notiz schreiben</button></div>`;
-  return `<header class="ph"><div><h1>Notizen</h1><p>Alles, was Sie sich merken möchten. Wird beim Schreiben gespeichert.</p></div>
+  return `<header class="ph"><div><h1>Notizen</h1><p>Alles, was Sie sich merken möchten. Wird beim Schreiben gespeichert.</p><p class="hint-line" style="margin-top:.4rem">${ic("lock")}Notizen sind nicht verschlüsselt. PINs und Passwörter gehören in „Passwörter“.</p></div>
   <button class="btn pri big" data-act="new-note">${ic("plus")}Neue Notiz</button></header>${body}`;
 }
 

@@ -24,7 +24,9 @@ under **Einstellungen › Daten › Speicherort ändern**.
   example on a USB stick. The copy is protected like the original: passwords and
   documents stay **encrypted**; appointments, contacts and notes do not.
 - A small file `settings.json` in `%APPDATA%\io.github.matthabjan.organeo`
-  remembers a data folder you chose.
+  remembers a data folder you chose and, for each data folder, a random vault
+  number and how often the vault was saved, so the program can warn you if an
+  older copy takes its place. It contains nothing of your entries.
 - The program also keeps a log file for troubleshooting in
   `%LOCALAPPDATA%\io.github.matthabjan.organeo\logs`. It contains technical
   messages, not your entries, and it never leaves your computer.
@@ -96,7 +98,10 @@ Passwörter und Dokumente bleiben **verschlüsselt**, Termine, Kontakte und Noti
 nicht.
 
 **Weitere Dateien:** Die kleine Datei `settings.json` unter
-`%APPDATA%\io.github.matthabjan.organeo` merkt sich einen gewählten Datenordner.
+`%APPDATA%\io.github.matthabjan.organeo` merkt sich einen gewählten Datenordner
+und je Datenordner eine zufällige Tresor-Nummer und wie oft der Tresor
+gespeichert wurde, damit das Programm warnen kann, wenn eine ältere Kopie an
+seine Stelle tritt. Von Ihren Einträgen enthält sie nichts.
 Eine Protokolldatei für die Fehlersuche liegt unter
 `%LOCALAPPDATA%\io.github.matthabjan.organeo\logs`; sie enthält technische
 Meldungen, nicht Ihre Einträge.

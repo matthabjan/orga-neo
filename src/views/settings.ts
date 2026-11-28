@@ -129,7 +129,10 @@ export function settingInput(el: HTMLInputElement | HTMLSelectElement) {
   if (key === "appName") s.appName = el.value.slice(0, 30);
   else if (key === "firstName") s.firstName = el.value.trim().slice(0, 40);
   else if (key === "tagline") s.tagline = el.value.slice(0, 80);
-  else if (key === "autoLock") s.autoLock = Number(el.value);
+  else if (key === "autoLock") {
+    s.autoLock = Number(el.value);
+    S.backend.vaultTouch(s.autoLock);
+  }
   else if (key === "originals") s.originals = el.value as Settings["originals"];
   else if (el.dataset.catName) {
     const c = s.categories.find((x) => x.id === el.dataset.catName);
@@ -229,12 +232,23 @@ act("change-master", () => {
   if (!needVault()) return;
   openDialog(`<form data-form="master" novalidate>
     <div class="dh"><h2 id="dlg-title">Master-Passwort ändern</h2><button type="button" class="iconbtn x" data-act="close" aria-label="Schließen">${ic("x")}</button></div>
-    <div class="db"><div class="field"><label for="m1">Neues Master-Passwort</label><div class="pw-wrap"><input class="inp" id="m1" name="a" type="password" autocomplete="new-password" autofocus><button class="btn ghost" type="button" data-act="toggle-secret" data-for="m1 m2">${ic("eye")}<span>Zeigen</span></button></div><div class="hint">Mindestens 10 Zeichen. Gut merkbar sind drei oder vier Wörter hintereinander.</div></div>
+    <div class="db">${currentSecretField()}
+      <div class="field"><label for="m1">Neues Master-Passwort</label><div class="pw-wrap"><input class="inp" id="m1" name="a" type="password" autocomplete="new-password"><button class="btn ghost" type="button" data-act="toggle-secret" data-for="m1 m2">${ic("eye")}<span>Zeigen</span></button></div><div class="hint">Mindestens 10 Zeichen. Gut merkbar sind drei oder vier Wörter, die nicht zusammengehören.</div></div>
       <div class="field"><label for="m2">Noch einmal eingeben</label><input class="inp" id="m2" name="b" type="password" autocomplete="new-password"></div>
-      <div class="field"><label class="check"><input type="checkbox" name="codes"><span>Gleichzeitig neue Notfallblätter erstellen</span></label><div class="hint">Empfohlen, wenn jemand Ihr altes Passwort kennen könnte. Die alten Blätter gelten danach nicht mehr.</div></div>
+      <div class="field"><label class="check"><input type="checkbox" name="codes" ${S.legacyCodes ? "checked" : ""}><span>Gleichzeitig neue Notfallblätter erstellen</span></label><div class="hint">${
+        S.legacyCodes
+          ? "Empfohlen. Ihr Tresor stammt aus einer früheren Version: Erst mit neuen Notfallblättern kann ein altes Passwort nichts mehr öffnen, was Sie ab jetzt speichern. Die alten Blätter gelten danach nicht mehr."
+          : "Nur nötig, wenn jemand Ihre Notfallblätter gesehen haben könnte. Die alten Blätter gelten danach nicht mehr."
+      }</div></div>
       <p class="err" id="form-err" role="alert"></p></div>
     <div class="df"><button type="button" class="btn ghost" data-act="close">Abbrechen</button><button class="btn pri" style="--accent:var(--ink)">Ändern</button></div></form>`);
 });
+/** The present master password, or the code the vault was just opened with: so nobody else can change them at an open computer. */
+function currentSecretField(): string {
+  if (S.unlockedWithCode)
+    return `<div class="field"><label for="m0">Code vom Notfallblatt</label><input class="inp" id="m0" name="cur" type="text" autocomplete="off" placeholder="XXXXX-XXXXX-XXXXX-XXXXX" style="text-transform:uppercase" autofocus><div class="hint">Der Code, mit dem Sie den Tresor gerade geöffnet haben.</div></div>`;
+  return `<div class="field"><label for="m0">Bisheriges Master-Passwort</label><div class="pw-wrap"><input class="inp" id="m0" name="cur" type="password" autocomplete="current-password" autofocus><button class="btn ghost" type="button" data-act="toggle-secret" data-for="m0">${ic("eye")}<span>Zeigen</span></button></div><div class="hint">Zur Sicherheit, damit niemand anderes es ändern kann. Vergessen? Dann geben Sie hier einen Code vom Notfallblatt ein.</div></div>`;
+}
 /** Disable the form's main button and show that the work takes a moment. */
 function busy(f: HTMLFormElement, on: boolean, label: string) {
   const btn = f.querySelector<HTMLButtonElement>("button.pri")!;
@@ -249,21 +263,29 @@ function showNewCodes(codes: Codes) {
 }
 form("master", async (v, f) => {
   const err = document.getElementById("form-err")!;
+  if (!v.cur) return void (err.textContent = S.unlockedWithCode ? "Bitte geben Sie den Code ein." : "Bitte geben Sie Ihr bisheriges Master-Passwort ein.");
   if (v.a.length < 10) return void (err.textContent = "Das Passwort braucht mindestens 10 Zeichen.");
   if (v.a !== v.b) return void (err.textContent = "Die beiden Eingaben sind verschieden.");
   busy(f, true, "Ändern");
   try {
     if (v.codes === "on") {
-      showNewCodes(await S.backend.vaultChangePasswordAndCodes(v.a));
+      showNewCodes(await S.backend.vaultChangePasswordAndCodes(v.cur, v.a));
+      S.legacyCodes = false;
       toast("Master-Passwort geändert.");
     } else {
-      await S.backend.vaultChangePassword(v.a);
+      const keyReplaced = await S.backend.vaultChangePassword(v.cur, v.a);
       closeDialog();
-      toast("Master-Passwort geändert. Ihr Notfallblatt gilt weiter. Ältere Sicherungen öffnen sich mit dem alten Passwort.");
+      toast(
+        keyReplaced
+          ? "Master-Passwort geändert. Ihr Notfallblatt gilt weiter. Ältere Sicherungen öffnen sich mit dem alten Passwort."
+          : "Master-Passwort geändert. Ihr Notfallblatt gilt weiter. Ältere Sicherungen und Kopien öffnen sich mit dem alten Passwort. Für vollen Schutz erstellen Sie neue Notfallblätter.",
+      );
     }
+    S.unlockedWithCode = false;
   } catch (e) {
     busy(f, false, "Ändern");
-    err.textContent = errorText(e);
+    err.textContent =
+      e === "wrong_secret" ? (S.unlockedWithCode ? "Dieser Code stimmt nicht. Bitte prüfen Sie jede Stelle." : "Das bisherige Master-Passwort stimmt nicht.") : errorText(e);
   }
 });
 act("new-codes", () => {
@@ -282,15 +304,19 @@ form("new-codes", async (v, f) => {
   busy(f, true, "Neu erstellen");
   try {
     showNewCodes(await S.backend.vaultNewCodes(v.pw));
+    S.legacyCodes = false;
   } catch (e) {
     busy(f, false, "Neu erstellen");
     err.textContent = errorText(e);
   }
 });
 let lastCodes: Codes | null = null;
-export const rememberCodes = (c: Codes) => (lastCodes = c);
+export const rememberCodes = (c: Codes | null) => (lastCodes = c);
+// New codes stay in memory only while their dialog is open (setup keeps its own in S.setup).
+document.getElementById("dlg")?.addEventListener("close", () => (lastCodes = null));
 act("print-codes", () => {
-  if (lastCodes) printCodes(lastCodes);
+  const codes = lastCodes ?? S.setup.codes;
+  if (codes) printCodes(codes);
 });
 
 const plural = (n: number, one: string, many: string) => `${n} ${n === 1 ? one : many}`;

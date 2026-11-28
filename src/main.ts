@@ -15,7 +15,7 @@ import { settingInput, vSettings } from "./views/settings";
 import { showReloadNote, vMissing } from "./views/datadir";
 import { vSetup } from "./views/setup";
 import { scheduleUpdateCheck } from "./views/update";
-import { lockVault, vGate } from "./views/vault";
+import { lockVault, vGate, vaultLocked } from "./views/vault";
 
 const root = document.getElementById("root")!;
 
@@ -84,9 +84,18 @@ document.addEventListener("change", (ev) => {
 
 document.getElementById("dlg")!.addEventListener("close", dialogClosed);
 
-// Close the vault after a while without input.
+// Close the vault after a while without input. The desktop app hears about
+// input every 20 s at most and locks by itself if that stops (e.g. the window hangs).
 let lastInput = Date.now();
-for (const type of ["pointerdown", "keydown", "wheel"]) document.addEventListener(type, () => (lastInput = Date.now()), { passive: true });
+let lastTouch = 0;
+const onInput = () => {
+  lastInput = Date.now();
+  if (S.vault && lastInput - lastTouch > 20_000) {
+    lastTouch = lastInput;
+    S.backend.vaultTouch(S.data.settings.autoLock);
+  }
+};
+for (const type of ["pointerdown", "keydown", "wheel"]) document.addEventListener(type, onInput, { passive: true });
 setInterval(() => {
   if (S.vault && S.view !== "setup" && Date.now() - lastInput > S.data.settings.autoLock * 60_000)
     void lockVault().then(() => {
@@ -101,6 +110,7 @@ async function boot() {
   S.dataDir = status.dataDir;
   S.dataDirFixed = status.dataDirFixed;
   S.logDir = status.logDir;
+  S.legacyCodes = status.legacyCodes;
   // Unexpected errors go to the log file, for help from a distance.
   window.addEventListener("error", (ev) => S.backend.logError(`UI error: ${ev.message} (${ev.filename}:${ev.lineno})`));
   window.addEventListener("unhandledrejection", (ev) => S.backend.logError(`Unhandled: ${ev.reason}`));
@@ -125,6 +135,12 @@ async function boot() {
     if (!count) return;
     if (S.view !== "docs" || !S.vault) return toast("Öffnen Sie „Dokumente“, um Dateien abzulegen.");
     void S.backend.addDroppedDocs().then(registerDocs, (e) => toast(errorText(e)));
+  });
+  S.backend.onVaultLocked(() => {
+    if (!S.vault) return;
+    vaultLocked();
+    render();
+    toast("Der Tresor wurde nach längerer Pause geschlossen.");
   });
   initReminders();
   scheduleUpdateCheck();

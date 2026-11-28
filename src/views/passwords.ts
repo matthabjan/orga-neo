@@ -1,8 +1,8 @@
 // Passwörter (inside the vault).
 
 import { ic } from "../icons";
-import { Pw, newId, passphrase } from "../model";
-import { S, act, closeDialog, confirmDialog, esc, form, go, openDialog, render, saveVault, toast } from "../state";
+import { Pw, newId, strongPassword } from "../model";
+import { S, act, closeDialog, confirmDialog, errorText, esc, form, go, openDialog, render, saveVault, toast } from "../state";
 
 const row = (p: Pw) =>
   `<li><button class="row" data-act="open-pw" data-id="${esc(p.id)}"><span class="av">${esc((p.name[0] ?? "?").toUpperCase())}</span><span><span class="t">${esc(p.name)}</span><br><span class="m">${esc(p.user) || "&nbsp;"}</span></span><span class="end">${esc(p.site)}</span></button></li>`;
@@ -60,8 +60,6 @@ function editPw(p: Pw, isNew: boolean) {
   <div class="df"><button type="button" class="btn ghost" data-act="close">Abbrechen</button><button class="btn pri" style="--accent:var(--green)">Speichern</button></div></form>`);
 }
 
-let clipTimer: number | undefined;
-
 act("open-pw", (el) => {
   const p = S.vault?.passwords.find((x) => x.id === el.dataset.id);
   if (!p) return;
@@ -74,7 +72,7 @@ act("edit-pw", (el) => {
   if (p) editPw(p, false);
 });
 act("gen-pw", () => {
-  (document.getElementById("p-pw") as HTMLInputElement).value = passphrase();
+  (document.getElementById("p-pw") as HTMLInputElement).value = strongPassword();
 });
 act("reveal-pw", (el) => {
   const v = document.getElementById("pwv")!;
@@ -86,16 +84,13 @@ act("reveal-pw", (el) => {
 act("copy", async (el) => {
   const text = el.dataset.text ?? "";
   try {
-    await navigator.clipboard.writeText(text);
+    // a password is removed again after a minute and kept out of the clipboard history
+    if (el.dataset.secret) await S.backend.copySecret(text);
+    else await navigator.clipboard.writeText(text);
   } catch {
-    return toast("Kopieren hat nicht geklappt. Bitte markieren und Strg+C drücken.");
+    return toast(errorText("clipboard_failed"));
   }
-  if (el.dataset.secret) {
-    // do not leave a password in the clipboard for long
-    clearTimeout(clipTimer);
-    clipTimer = window.setTimeout(() => void navigator.clipboard.writeText("").catch(() => {}), 60_000);
-    toast("Kopiert. Mit Strg+V einfügen. Nach 1 Minute wird es wieder gelöscht.");
-  } else toast("Kopiert. Mit Strg+V einfügen.");
+  toast(el.dataset.secret ? "Kopiert. Mit Strg+V einfügen. Nach 1 Minute wird es wieder gelöscht." : "Kopiert. Mit Strg+V einfügen.");
 });
 act("delete-pw", async (el) => {
   const p = S.vault?.passwords.find((x) => x.id === el.dataset.id);

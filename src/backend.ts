@@ -24,7 +24,12 @@ export interface Status {
   dataDirMissing: boolean;
   /** Folder with the log file ("" in the browser). */
   logDir: string;
+  /** The vault was set up before 0.4: a password change alone keeps its key, so new codes are suggested with it. */
+  legacyCodes: boolean;
 }
+
+/** Said after unlocking when the vault looks older than last time on this computer, or its parts do not belong together. */
+export type VaultWarning = "vault_older" | "vault_mixed";
 
 /** A folder picked as new data folder. `path` is for display only. */
 export interface PickedDir {
@@ -41,16 +46,24 @@ export interface Backend {
   loadOpen(): Promise<string>;
   saveOpen(json: string): Promise<void>;
   vaultCreate(password: string): Promise<Codes>;
-  vaultUnlock(password: string): Promise<void>;
-  vaultUnlockCode(code: string): Promise<void>;
+  /** Resolves a warning when the vault looks older than last time, else null. */
+  vaultUnlock(password: string): Promise<VaultWarning | null>;
+  vaultUnlockCode(code: string): Promise<VaultWarning | null>;
   vaultLock(): Promise<void>;
+  /** Report input while the vault is open; `minutes` is the auto-lock setting. The desktop app locks by itself if these stop. */
+  vaultTouch(minutes: number): void;
+  /** Called when the desktop app locked the vault by itself after a long pause. */
+  onVaultLocked(handler: () => void): void;
   vaultLoad(): Promise<string>;
   vaultSave(json: string): Promise<void>;
-  vaultChangePassword(password: string): Promise<void>;
+  /** `current` is the present master password or a code. Resolves whether the vault key was replaced too (false for vaults from before 0.4). */
+  vaultChangePassword(current: string, password: string): Promise<boolean>;
   /** New codes and a new vault key; needs the current master password. */
   vaultNewCodes(password: string): Promise<Codes>;
-  /** New master password, new codes and a new vault key at once. */
-  vaultChangePasswordAndCodes(password: string): Promise<Codes>;
+  /** New master password, new codes and a new vault key at once; `current` is the present master password or a code. */
+  vaultChangePasswordAndCodes(current: string, password: string): Promise<Codes>;
+  /** Copy a password; it is removed from the clipboard after a minute (and kept out of the Windows clipboard history). */
+  copySecret(text: string): Promise<void>;
   /** Let the user pick files and store them encrypted. */
   pickAndAddDocs(): Promise<AddedDoc[]>;
   /** Store the files last dropped onto the window (desktop app only). */
@@ -108,11 +121,18 @@ async function tauriBackend(): Promise<Backend> {
     vaultUnlock: (password) => invoke("vault_unlock", { password }),
     vaultUnlockCode: (code) => invoke("vault_unlock_code", { code }),
     vaultLock: () => invoke("vault_lock"),
+    vaultTouch(minutes) {
+      void invoke("vault_touch", { minutes }).catch(() => {});
+    },
+    onVaultLocked(handler) {
+      void listen("vault-locked", () => handler());
+    },
     vaultLoad: () => invoke("vault_load"),
     vaultSave: (json) => invoke("vault_save", { json }),
-    vaultChangePassword: (password) => invoke("vault_change_password", { password }),
+    vaultChangePassword: (current, password) => invoke("vault_change_password", { current, password }),
     vaultNewCodes: (password) => invoke("vault_new_codes", { password }),
-    vaultChangePasswordAndCodes: (password) => invoke("vault_change_password_and_codes", { password }),
+    vaultChangePasswordAndCodes: (current, password) => invoke("vault_change_password_and_codes", { current, password }),
+    copySecret: (text) => invoke("clipboard_copy_secret", { text }),
     pickAndAddDocs: () => invoke("doc_pick_and_add"),
     addDroppedDocs: () => invoke("doc_add_dropped"),
     async docRead(id) {
@@ -187,6 +207,15 @@ function browserBackend(): Backend {
   const need = () => {
     if (!unlocked) throw "locked";
   };
+  const isCode = (c: string) => {
+    const codes = JSON.parse(get("codes") ?? "{}") as Partial<Codes>;
+    return norm(c) === norm(codes.recovery ?? "-") || norm(c) === norm(codes.emergency ?? "-");
+  };
+  /** The present master password or one of the codes, like the desktop app asks for. */
+  const checkCurrent = (current: string) => {
+    if (current !== get("pw") && !isCode(current)) throw "wrong_secret";
+  };
+  let clipTimer = 0;
   const desktopOnly = async (): Promise<never> => {
     throw "io: Nur in der installierten App möglich";
   };
@@ -211,6 +240,7 @@ function browserBackend(): Backend {
       dataDirFixed: true,
       dataDirMissing: false,
       logDir: "",
+      legacyCodes: false,
     }),
     loadOpen: async () => get("open") ?? "",
     saveOpen: async (json) => set("open", json),
@@ -224,15 +254,18 @@ function browserBackend(): Backend {
     async vaultUnlock(password) {
       if (get("pw") !== password) throw "wrong_secret";
       unlocked = true;
+      return null;
     },
     async vaultUnlockCode(c) {
-      const codes = JSON.parse(get("codes") ?? "{}") as Partial<Codes>;
-      if (norm(c) !== norm(codes.recovery ?? "-") && norm(c) !== norm(codes.emergency ?? "-")) throw "wrong_secret";
+      if (!isCode(c)) throw "wrong_secret";
       unlocked = true;
+      return null;
     },
     async vaultLock() {
       unlocked = false;
     },
+    vaultTouch() {},
+    onVaultLocked() {},
     async vaultLoad() {
       need();
       return get("vault") ?? "";
@@ -241,21 +274,29 @@ function browserBackend(): Backend {
       need();
       set("vault", json);
     },
-    async vaultChangePassword(password) {
+    async vaultChangePassword(current, password) {
       need();
       if (password.length < 10) throw "weak_password";
+      checkCurrent(current);
       set("pw", password);
+      return true;
     },
     async vaultNewCodes(password) {
       need();
       if (get("pw") !== password) throw "wrong_secret";
       return makeCodes();
     },
-    async vaultChangePasswordAndCodes(password) {
+    async vaultChangePasswordAndCodes(current, password) {
       need();
       if (password.length < 10) throw "weak_password";
+      checkCurrent(current);
       set("pw", password);
       return makeCodes();
+    },
+    async copySecret(text) {
+      await navigator.clipboard.writeText(text);
+      clearTimeout(clipTimer);
+      clipTimer = window.setTimeout(() => void navigator.clipboard.writeText("").catch(() => {}), 60_000);
     },
     pickAndAddDocs() {
       need();

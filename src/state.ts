@@ -17,6 +17,10 @@ export const S = {
   data: emptyOpen() as OpenData,
   /** Passwords and document list; null while locked. */
   vault: null as VaultData | null,
+  /** The vault was opened with a code: a password change then asks for that code instead of the old password. */
+  unlockedWithCode: false,
+  /** The vault was set up before 0.4: a password change alone keeps its key (see Backend.vaultChangePassword). */
+  legacyCodes: false,
   view: "home" as View,
   search: "",
   calMonth: new Date(new Date().getFullYear(), new Date().getMonth(), 1),
@@ -106,7 +110,12 @@ export function errorText(err: unknown): string {
   const code = typeof err === "string" ? err : err instanceof Error ? err.message : String(err);
   const known: Record<string, string> = {
     wrong_secret: "Das Passwort stimmt nicht.",
-    weak_password: "Das Passwort braucht mindestens 10 Zeichen.",
+    weak_password: "Dieses Passwort ist zu kurz oder zu leicht zu erraten. Bitte wählen Sie mindestens 10 Zeichen, am besten drei oder vier Wörter, die nicht zusammengehören.",
+    clipboard_failed: "Kopieren hat nicht geklappt. Bitte markieren und Strg+C drücken.",
+    vault_older:
+      "Der Tresor ist älter als beim letzten Öffnen auf diesem Computer. Haben Sie eine Sicherung zurückgespielt, ist das in Ordnung. Sonst prüfen Sie bitte, ob Ihre Passwörter und Dokumente vollständig sind.",
+    vault_mixed:
+      "Ein Teil des Tresors passt nicht zum Rest. Möglicherweise wurde eine Datei durch eine ältere ersetzt. Bitte prüfen Sie, ob Ihre Passwörter und Dokumente vollständig sind.",
     locked: "Bitte zuerst mit dem Master-Passwort öffnen.",
     too_large: "Das Dokument ist größer als 50 MB.",
     corrupt: "Die Datei ist beschädigt und kann nicht gelesen werden.",

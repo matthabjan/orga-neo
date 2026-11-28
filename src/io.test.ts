@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { parseCsv, parseIcs, parsePasswordCsv, parseVcf, toIcs, toPasswordCsv, toVcf } from "./io";
-import { Contact, Ev, addDays, dueReminders, emptyOpen, normalizeOpen, occurrences, parseYmd, ymd } from "./model";
+import { Contact, Ev, addDays, dueReminders, emptyOpen, normalizeOpen, occurrences, parseYmd, strongPassword, ymd } from "./model";
 
 const ev = (o: Partial<Ev>): Ev => ({ id: "e", title: "T", date: "2026-11-17", time: "", place: "", note: "", rep: "", rem: -1, cat: "other", ...o });
 const person = (o: Partial<Contact>): Contact => ({ id: "c", name: "Lukas Weber", rel: "", mobile: "", phone: "", street: "", city: "", mail: "", bday: "", note: "", ...o });
@@ -59,6 +59,21 @@ describe("password CSV", () => {
     expect(parsePasswordCsv("a,b\n1,2")).toEqual([]);
     const src = [{ id: "1", name: 'WLAN "zu Hause"', site: "", user: "FRITZ!Box", pw: "a,b\"c", note: "Zeile 1\nZeile 2" }];
     expect(parsePasswordCsv(toPasswordCsv(src)).map(({ id: _id, ...r }) => r)).toEqual(src.map(({ id: _id, ...r }) => r));
+  });
+});
+
+describe("password generator", () => {
+  it("makes 16 unambiguous characters in groups of four, with upper, lower case and a digit", () => {
+    const seen = new Set<string>();
+    for (let i = 0; i < 200; i++) {
+      const pw = strongPassword();
+      expect(pw).toMatch(/^[A-HJ-NP-Za-km-np-z2-9]{4}(-[A-HJ-NP-Za-km-np-z2-9]{4}){3}$/);
+      expect(pw).toMatch(/[A-Z]/);
+      expect(pw).toMatch(/[a-z]/);
+      expect(pw).toMatch(/\d/);
+      seen.add(pw);
+    }
+    expect(seen.size).toBe(200);
   });
 });
 

@@ -28,6 +28,12 @@ tauri-plugin-log = "2.10.2"
 trash = "5.3"
 # Opens a decrypted copy in the program the system uses for that file type.
 open = "5.3"
+# Copies a password to the clipboard, kept out of the Windows clipboard history and cloud sync.
+arboard = "3.4"
+# Wipes passwords handed over from the UI once they are used.
+zeroize = "1"
+# Recognises a copied password in the clipboard without keeping it.
+sha2 = "0.10"
 
 [target.'cfg(any(target_os = "macos", windows, target_os = "linux"))'.dependencies]
 tauri-plugin-updater = "2.14.1"

@@ -382,16 +382,25 @@ export function sortName(c: Contact): string {
   return parts.length === 2 ? parts[1] + " " + parts[0] : n;
 }
 
-const WORDS = [
-  "Tanne", "Kompass", "Regen", "Leuchtturm", "Wiese", "Mosel", "Kerze", "Fahrrad", "Zimt", "Anker", "Holunder",
-  "Blitz", "Tafel", "Garten", "Mond", "Kiesel", "Eiche", "Brunnen", "Feder", "Sommer", "Kastanie", "Pfad", "Apfel",
-  "Birke", "Wolke", "Hafen", "Linde", "Nebel", "Quelle", "Segel", "Stern", "Tulpe", "Ufer", "Welle", "Ziegel",
-  "Ahorn", "Bach", "Dach", "Falke", "Giebel", "Hagel", "Insel", "Kranich", "Laterne", "Muschel", "Orgel", "Pinsel",
-];
+/** Letters and digits that cannot be mixed up when read aloud or typed (no I, l, O, o, 0, 1). */
+const PW_CHARS = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789";
 
-/** A password that is easy to read and type, e.g. `Tanne-Kompass-Regen-47`. */
-export function passphrase(): string {
-  const r = crypto.getRandomValues(new Uint32Array(4));
-  const pick = (i: number) => WORDS[r[i] % WORDS.length];
-  return `${pick(0)}-${pick(1)}-${pick(2)}-${10 + (r[3] % 90)}`;
+/**
+ * A strong password for a website, e.g. `Kx7m-Qp3r-Wd9z-Hb4n`: 16 random characters (about 92 bits)
+ * in groups of four, always with an upper-case letter, a lower-case letter and a digit, as many sites demand.
+ * It is meant to be copied, not remembered.
+ */
+export function strongPassword(): string {
+  const pick = (): string => {
+    // rejection sampling keeps every character equally likely
+    const limit = 256 - (256 % PW_CHARS.length);
+    for (;;) {
+      const [b] = crypto.getRandomValues(new Uint8Array(1));
+      if (b < limit) return PW_CHARS[b % PW_CHARS.length];
+    }
+  };
+  for (;;) {
+    const raw = Array.from({ length: 16 }, pick).join("");
+    if (/[A-Z]/.test(raw) && /[a-z]/.test(raw) && /\d/.test(raw)) return raw.match(/.{4}/g)!.join("-");
+  }
 }
