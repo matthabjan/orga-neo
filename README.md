@@ -4,7 +4,7 @@ A personal organizer for seniors: appointments, contacts, notes, documents and
 passwords in one calm desktop app with large type and one way back to the start
 page. The interface is in German.
 
-**Status: early prototype (version 0.5.0).** Try it with made-up data first. The
+**Status: early prototype (version 0.5.1).** Try it with made-up data first. The
 encryption has automated tests and has had an independent security review,
 whose findings were addressed in version 0.4.0. The changes of 0.5.0 (among
 them restoring a backup and finding unlisted documents) came after that review.

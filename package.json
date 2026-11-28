@@ -1,12 +1,12 @@
 {
   "name": "orga-neo",
   "private": true,
-  "version": "0.5.0",
+  "version": "0.5.1",
   "type": "module",
   "license": "MIT",
   "scripts": {
     "dev": "vite",
-    "build": "tsc --noEmit && vite build",
+    "build": "tsc --noEmit && vite build && node scripts/check-assets.mjs",
     "test": "vitest run",
     "tauri": "tauri",
     "release": "node scripts/check-version.mjs",
